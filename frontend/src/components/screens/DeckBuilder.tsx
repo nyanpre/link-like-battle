@@ -3,13 +3,14 @@ import React, { useEffect, useMemo, useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
   ArrowLeft,
+  ChevronDown,
+  ChevronUp,
   Download,
   HeartPulse,
   Minus,
   Moon,
   Play,
   Plus,
-  Search,
   Shield,
   Smartphone,
   Sun,
@@ -88,8 +89,8 @@ export const DeckBuilder: React.FC<DeckBuilderProps> = ({
   const { confirm } = useFeedback();
   const { theme, toggleTheme } = useTheme();
   const [currentDeckName, setCurrentDeckName] = useState('新規デッキ');
-  const [searchQuery, setSearchQuery] = useState('');
   const [costFilter, setCostFilter] = useState<(typeof COST_FILTERS)[number]>('all');
+  const [isHeaderCollapsed, setIsHeaderCollapsed] = useState(false);
 
   useEffect(() => {
     if (!selectedCard) return;
@@ -113,7 +114,6 @@ export const DeckBuilder: React.FC<DeckBuilderProps> = ({
     }
     setSelectedUnit(unitName);
     setDeckList({});
-    setSearchQuery('');
     setCostFilter('all');
   };
 
@@ -129,26 +129,13 @@ export const DeckBuilder: React.FC<DeckBuilderProps> = ({
   };
 
   const filteredPool = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
     return availableCards.filter((card) => {
-      if (costFilter !== 'all') {
-        const c = Number(card.コスト) || 0;
-        if (costFilter === '6+') {
-          if (c < 6) return false;
-        } else if (c !== Number(costFilter)) {
-          return false;
-        }
-      }
-      if (!q) return true;
-      return (
-        card.曲名.toLowerCase().includes(q) ||
-        card.歌唱.toLowerCase().includes(q) ||
-        card.センター.toLowerCase().includes(q) ||
-        (card.効果1 || '').toLowerCase().includes(q) ||
-        (card.効果2 || '').toLowerCase().includes(q)
-      );
+      if (costFilter === 'all') return true;
+      const c = Number(card.コスト) || 0;
+      if (costFilter === '6+') return c >= 6;
+      return c === Number(costFilter);
     });
-  }, [availableCards, costFilter, searchQuery]);
+  }, [availableCards, costFilter]);
 
   const sortedDeckEntries = useMemo(() => {
     return Object.entries(deckList).sort(([nameA], [nameB]) => {
@@ -173,16 +160,16 @@ export const DeckBuilder: React.FC<DeckBuilderProps> = ({
       </div>
 
       <div className="deck-builder-screen">
-        {/* Sticky Compact Header */}
-        <header className="deck-header">
-          <div className="deck-header-row">
+        {/* Sticky Compact Collapsible Header */}
+        <header className={`deck-header ${isHeaderCollapsed ? 'is-collapsed' : ''}`}>
+          <div className="deck-header-row deck-header-primary">
             <div className="deck-header-left">
               <button
                 type="button"
                 className="btn btn-outline btn-sm"
                 onClick={() => setScreen('home')}
               >
-                <ArrowLeft size={15} aria-hidden="true" />
+                <ArrowLeft size={14} aria-hidden="true" />
                 <span>ホーム</span>
               </button>
               <h1 className="deck-builder-title">デッキ作成</h1>
@@ -205,57 +192,12 @@ export const DeckBuilder: React.FC<DeckBuilderProps> = ({
             </div>
 
             <div className="deck-header-right">
-              <div className="deck-name-field">
-                <label htmlFor="deck-name-input" className="deck-name-label">
-                  デッキ名
-                </label>
-                <input
-                  id="deck-name-input"
-                  className="deck-name-input"
-                  value={currentDeckName}
-                  onChange={(e) => setCurrentDeckName(e.target.value)}
-                  maxLength={15}
-                  placeholder="デッキ名"
-                />
-              </div>
-
               <div
                 className={`deck-counter-badge ${isDeckReady ? 'is-complete' : ''}`}
                 aria-label={`デッキ枚数 ${deckTotal} 枚（30枚必要）`}
               >
                 <NumberTicker value={deckTotal} /> / 30
               </div>
-
-              <div className="mana-curve" aria-label="コスト分布">
-                {manaCurve.map((count, i) => (
-                  <div key={i} className="mana-bar-col">
-                    <div className="mana-bar-track">
-                      <div
-                        className="mana-bar-fill"
-                        style={{
-                          height: `${maxManaCount > 0 ? (count / maxManaCount) * 100 : 0}%`,
-                        }}
-                      />
-                      {count > 0 && <span className="mana-bar-count">{count}</span>}
-                    </div>
-                    <span className="mana-bar-label">{i === 7 ? '7+' : i}</span>
-                  </div>
-                ))}
-              </div>
-
-              <button
-                type="button"
-                className="btn btn-outline btn-icon"
-                onClick={toggleTheme}
-                aria-label={theme === 'dark' ? 'ライトモードへ切替' : 'ダークモードへ切替'}
-                style={{ minWidth: '30px', minHeight: '30px', padding: '4px' }}
-              >
-                {theme === 'dark' ? (
-                  <Sun size={15} aria-hidden="true" />
-                ) : (
-                  <Moon size={15} aria-hidden="true" />
-                )}
-              </button>
 
               <div className={isDeckReady ? 'border-beam-wrap' : ''} style={{ borderRadius: 'var(--radius-2)' }}>
                 <button
@@ -268,43 +210,83 @@ export const DeckBuilder: React.FC<DeckBuilderProps> = ({
                   <span>{gameMode === 'cpu' ? 'バトル開始' : 'ロビーへ進む'}</span>
                 </button>
               </div>
+
+              {selectedUnit && (
+                <button
+                  type="button"
+                  className="btn btn-outline btn-sm deck-collapse-btn"
+                  onClick={() => setIsHeaderCollapsed((prev) => !prev)}
+                  aria-expanded={!isHeaderCollapsed}
+                  aria-label={isHeaderCollapsed ? 'ツールバーを展開' : 'ツールバーを畳む'}
+                >
+                  {isHeaderCollapsed ? (
+                    <>
+                      <ChevronDown size={14} aria-hidden="true" />
+                      <span>展開</span>
+                    </>
+                  ) : (
+                    <>
+                      <ChevronUp size={14} aria-hidden="true" />
+                      <span>畳む</span>
+                    </>
+                  )}
+                </button>
+              )}
             </div>
           </div>
 
-          {selectedUnit && (
-            <div className="deck-header-row">
-              <div className="deck-filter-bar">
-                <div className="deck-search-box">
-                  <Search size={14} className="deck-search-icon" aria-hidden="true" />
+          {selectedUnit && !isHeaderCollapsed && (
+            <div className="deck-header-row deck-header-secondary">
+              <div className="cost-filter-group" role="group" aria-label="コスト絞り込み">
+                {COST_FILTERS.map((cf) => (
+                  <button
+                    key={cf}
+                    type="button"
+                    className={`cost-chip ${costFilter === cf ? 'is-active' : ''}`}
+                    onClick={() => setCostFilter(cf)}
+                    aria-pressed={costFilter === cf}
+                  >
+                    {cf === 'all' ? 'すべて' : cf}
+                  </button>
+                ))}
+              </div>
+
+              <div className="deck-header-tools">
+                <div className="deck-name-field">
+                  <label htmlFor="deck-name-input" className="deck-name-label">
+                    名
+                  </label>
                   <input
-                    type="search"
-                    className="deck-search-input"
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="曲名・効果で検索"
-                    aria-label="カード検索"
+                    id="deck-name-input"
+                    className="deck-name-input"
+                    value={currentDeckName}
+                    onChange={(e) => setCurrentDeckName(e.target.value)}
+                    maxLength={15}
+                    placeholder="デッキ名"
+                    aria-label="デッキ名"
                   />
                 </div>
 
-                <div className="cost-filter-group" role="group" aria-label="コスト絞り込み">
-                  {COST_FILTERS.map((cf) => (
-                    <button
-                      key={cf}
-                      type="button"
-                      className={`cost-chip ${costFilter === cf ? 'is-active' : ''}`}
-                      onClick={() => setCostFilter(cf)}
-                      aria-pressed={costFilter === cf}
-                    >
-                      {cf === 'all' ? 'すべて' : cf}
-                    </button>
+                <div className="mana-curve" aria-label="コスト分布">
+                  {manaCurve.map((count, i) => (
+                    <div key={i} className="mana-bar-col">
+                      <div className="mana-bar-track">
+                        <div
+                          className="mana-bar-fill"
+                          style={{
+                            height: `${maxManaCount > 0 ? (count / maxManaCount) * 100 : 0}%`,
+                          }}
+                        />
+                        {count > 0 && <span className="mana-bar-count">{count}</span>}
+                      </div>
+                      <span className="mana-bar-label">{i === 7 ? '7+' : i}</span>
+                    </div>
                   ))}
                 </div>
-              </div>
 
-              <div className="deck-header-right">
                 <button type="button" className="btn btn-accent btn-sm" onClick={loadStarterDeck}>
-                  <Download size={14} aria-hidden="true" />
-                  <span>スターター読込</span>
+                  <Download size={13} aria-hidden="true" />
+                  <span>スターター</span>
                 </button>
                 <button
                   type="button"
@@ -312,7 +294,7 @@ export const DeckBuilder: React.FC<DeckBuilderProps> = ({
                   onClick={handleClearDeck}
                   disabled={deckTotal === 0}
                 >
-                  <Trash2 size={14} aria-hidden="true" />
+                  <Trash2 size={13} aria-hidden="true" />
                   <span>クリア</span>
                 </button>
 
@@ -325,6 +307,19 @@ export const DeckBuilder: React.FC<DeckBuilderProps> = ({
                   currentDeckName={currentDeckName}
                   setCurrentDeckName={setCurrentDeckName}
                 />
+
+                <button
+                  type="button"
+                  className="btn btn-outline btn-icon deck-theme-btn"
+                  onClick={toggleTheme}
+                  aria-label={theme === 'dark' ? 'ライトモードへ切替' : 'ダークモードへ切替'}
+                >
+                  {theme === 'dark' ? (
+                    <Sun size={14} aria-hidden="true" />
+                  ) : (
+                    <Moon size={14} aria-hidden="true" />
+                  )}
+                </button>
               </div>
             </div>
           )}
@@ -557,36 +552,66 @@ export const DeckBuilder: React.FC<DeckBuilderProps> = ({
               onClick={(e) => e.stopPropagation()}
             >
               <div className="card-preview-cost">{selectedCard.コスト}</div>
-              <h3 className="card-preview-title">{selectedCard.曲名}</h3>
-              <div className="card-preview-tags">
-                <span>{selectedCard.歌唱}</span>
-                <span>{selectedCard.センター}</span>
-              </div>
-              <div className="card-preview-stats">
-                {selectedCard.パワー ? (
-                  <span className="stat-item stat-power">
-                    <Swords size={16} aria-hidden="true" />
-                    {selectedCard.パワー}
-                  </span>
-                ) : null}
-                {selectedCard.シールド ? (
-                  <span className="stat-item stat-shield">
-                    <Shield size={16} aria-hidden="true" />
-                    {selectedCard.シールド}
-                  </span>
-                ) : null}
-                {selectedCard.ヒール ? (
-                  <span className="stat-item stat-heal">
-                    <HeartPulse size={16} aria-hidden="true" />
-                    {selectedCard.ヒール}
-                  </span>
-                ) : null}
-                {selectedCard.ダメージ ? (
-                  <span className="stat-item stat-damage">
-                    <Zap size={16} aria-hidden="true" />
-                    {selectedCard.ダメージ}
-                  </span>
-                ) : null}
+              <div className="card-preview-head">
+                <h3 className="card-preview-title">{selectedCard.曲名}</h3>
+                <div className="card-preview-tags">
+                  <span>{selectedCard.歌唱}</span>
+                  <span>{selectedCard.センター}</span>
+                </div>
+                <div className="card-preview-stats">
+                  {selectedCard.パワー ? (
+                    <span className="stat-item stat-power">
+                      <Swords size={16} aria-hidden="true" />
+                      {selectedCard.パワー}
+                    </span>
+                  ) : null}
+                  {selectedCard.シールド ? (
+                    <span className="stat-item stat-shield">
+                      <Shield size={16} aria-hidden="true" />
+                      {selectedCard.シールド}
+                    </span>
+                  ) : null}
+                  {selectedCard.ヒール ? (
+                    <span className="stat-item stat-heal">
+                      <HeartPulse size={16} aria-hidden="true" />
+                      {selectedCard.ヒール}
+                    </span>
+                  ) : null}
+                  {selectedCard.ダメージ ? (
+                    <span className="stat-item stat-damage">
+                      <Zap size={16} aria-hidden="true" />
+                      {selectedCard.ダメージ}
+                    </span>
+                  ) : null}
+                </div>
+                <div className="card-preview-actions">
+                  <button
+                    type="button"
+                    className="btn btn-outline btn-sm"
+                    onClick={() => removeCardFromDeck(selectedCard.曲名)}
+                    disabled={selectedCardCount === 0}
+                  >
+                    <Minus size={14} aria-hidden="true" />
+                    <span>外す ({selectedCardCount})</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    onClick={() => addCardToDeck(selectedCard.曲名)}
+                    disabled={selectedCardCount >= selectedCardLimit || deckTotal >= 30}
+                  >
+                    <Plus size={14} aria-hidden="true" />
+                    <span>追加</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-outline btn-sm"
+                    onClick={() => setSelectedCard(null)}
+                    aria-label="プレビューを閉じる"
+                  >
+                    <X size={14} aria-hidden="true" />
+                  </button>
+                </div>
               </div>
               <div className="card-preview-effect">
                 {selectedCard.効果1 && <div className="card-effect-line">{selectedCard.効果1}</div>}
@@ -594,34 +619,6 @@ export const DeckBuilder: React.FC<DeckBuilderProps> = ({
                 {!selectedCard.効果1 && !selectedCard.効果2 && (
                   <div className="card-effect-line">特殊効果なし</div>
                 )}
-              </div>
-              <div className="card-preview-actions">
-                <button
-                  type="button"
-                  className="btn btn-outline btn-sm"
-                  onClick={() => removeCardFromDeck(selectedCard.曲名)}
-                  disabled={selectedCardCount === 0}
-                >
-                  <Minus size={14} aria-hidden="true" />
-                  <span>外す ({selectedCardCount})</span>
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-primary btn-sm"
-                  onClick={() => addCardToDeck(selectedCard.曲名)}
-                  disabled={selectedCardCount >= selectedCardLimit || deckTotal >= 30}
-                >
-                  <Plus size={14} aria-hidden="true" />
-                  <span>追加</span>
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-outline btn-sm"
-                  onClick={() => setSelectedCard(null)}
-                  aria-label="プレビューを閉じる"
-                >
-                  <X size={14} aria-hidden="true" />
-                </button>
               </div>
             </div>
           </div>

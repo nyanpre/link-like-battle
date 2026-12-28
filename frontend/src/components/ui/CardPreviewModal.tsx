@@ -52,36 +52,67 @@ export const CardPreviewModal: React.FC<CardPreviewModalProps> = ({
         onClick={(e) => e.stopPropagation()}
       >
         <div className="card-preview-cost">{calcCost}</div>
-        <h3 className="card-preview-title">{selectedCard.曲名}</h3>
-        <div className="card-preview-tags">
-          <span>{selectedCard.歌唱}</span>
-          <span>{selectedCard.センター}</span>
-        </div>
-        <div className="card-preview-stats">
-          {selectedCard.パワー ? (
-            <span className="stat-item stat-power">
-              <Swords size={16} aria-hidden="true" />
-              {selectedCard.パワー}
-            </span>
-          ) : null}
-          {selectedCard.シールド ? (
-            <span className="stat-item stat-shield">
-              <Shield size={16} aria-hidden="true" />
-              {selectedCard.シールド}
-            </span>
-          ) : null}
-          {selectedCard.ヒール ? (
-            <span className="stat-item stat-heal">
-              <HeartPulse size={16} aria-hidden="true" />
-              {selectedCard.ヒール}
-            </span>
-          ) : null}
-          {selectedCard.ダメージ ? (
-            <span className="stat-item stat-damage">
-              <Zap size={16} aria-hidden="true" />
-              {selectedCard.ダメージ}
-            </span>
-          ) : null}
+        <div className="card-preview-head">
+          <h3 className="card-preview-title">{selectedCard.曲名}</h3>
+          <div className="card-preview-tags">
+            <span>{selectedCard.歌唱}</span>
+            <span>{selectedCard.センター}</span>
+          </div>
+          <div className="card-preview-stats">
+            {selectedCard.パワー ? (
+              <span className="stat-item stat-power">
+                <Swords size={16} aria-hidden="true" />
+                {selectedCard.パワー}
+              </span>
+            ) : null}
+            {selectedCard.シールド ? (
+              <span className="stat-item stat-shield">
+                <Shield size={16} aria-hidden="true" />
+                {selectedCard.シールド}
+              </span>
+            ) : null}
+            {selectedCard.ヒール ? (
+              <span className="stat-item stat-heal">
+                <HeartPulse size={16} aria-hidden="true" />
+                {selectedCard.ヒール}
+              </span>
+            ) : null}
+            {selectedCard.ダメージ ? (
+              <span className="stat-item stat-damage">
+                <Zap size={16} aria-hidden="true" />
+                {selectedCard.ダメージ}
+              </span>
+            ) : null}
+          </div>
+          {isTurnReady && !playCheck.playable && playCheck.reason && (
+            <div className="form-error" role="status">
+              <span>{playCheck.reason}</span>
+            </div>
+          )}
+          <div className="card-preview-actions">
+            {canPlay && (
+              <button
+                type="button"
+                className="btn btn-accent"
+                onClick={() => {
+                  playCard(selectedCard, true);
+                  setSelectedCard(null);
+                }}
+                autoFocus
+              >
+                <Play size={16} aria-hidden="true" />
+                <span>使用する</span>
+              </button>
+            )}
+            <button
+              type="button"
+              className="btn btn-outline"
+              onClick={() => setSelectedCard(null)}
+            >
+              <X size={16} aria-hidden="true" />
+              <span>閉じる</span>
+            </button>
+          </div>
         </div>
         <div className="card-preview-effect">
           {selectedCard.効果1 && <div className="card-effect-line">{selectedCard.効果1}</div>}
@@ -89,35 +120,6 @@ export const CardPreviewModal: React.FC<CardPreviewModalProps> = ({
           {!selectedCard.効果1 && !selectedCard.効果2 && (
             <div className="card-effect-line">特殊効果なし</div>
           )}
-        </div>
-        {isTurnReady && !playCheck.playable && playCheck.reason && (
-          <div className="form-error" role="status">
-            <span>{playCheck.reason}</span>
-          </div>
-        )}
-        <div className="card-preview-actions">
-          {canPlay && (
-            <button
-              type="button"
-              className="btn btn-accent"
-              onClick={() => {
-                playCard(selectedCard, true);
-                setSelectedCard(null);
-              }}
-              autoFocus
-            >
-              <Play size={16} aria-hidden="true" />
-              <span>使用する</span>
-            </button>
-          )}
-          <button
-            type="button"
-            className="btn btn-outline"
-            onClick={() => setSelectedCard(null)}
-          >
-            <X size={16} aria-hidden="true" />
-            <span>閉じる</span>
-          </button>
         </div>
       </div>
     </div>

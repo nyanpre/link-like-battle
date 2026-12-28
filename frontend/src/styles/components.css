@@ -531,7 +531,7 @@
   position: fixed;
   bottom: max(10px, env(safe-area-inset-bottom));
   left: max(10px, env(safe-area-inset-left));
-  z-index: 9600;
+  z-index: 8400;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
