@@ -1,5 +1,9 @@
 // src/types/index.ts
 
+export type ScreenName = 'home' | 'lobby' | 'waitingRoom' | 'deckBuilder' | 'battle';
+export type GameMode = 'cpu' | 'online' | null;
+export type UnitName = 'スリーズブーケ' | 'DOLLCHESTRA' | 'みらくらぱーく！';
+
 // ==========================================
 // 1. カードデータの型
 // ==========================================
@@ -15,6 +19,13 @@ export interface CardData {
   センター: string;
   効果1?: string;
   効果2?: string;
+  _isPreviewOnly?: boolean;
+}
+
+export interface SavedDeck {
+  name: string;
+  unit: string;
+  deckList: Record<string, number>;
 }
 
 // ==========================================
@@ -27,13 +38,14 @@ export interface PlayerBuffs {
   onyourmark102Active?: boolean;
   yupYupYupActive?: boolean;
   tookDamageThisTurn?: boolean;
-  tookDamageCount?: number;       // ★ ? を追加 (Firebase通信対策)
+  tookDamageCount?: number;
   tookDamageAmount?: number;
-  nextCardCostDown?: number;      // ★ ? を追加
-  turnCardsPlayed?: string[];     // ★ ? を追加
+  nextCardCostDown?: number;
+  turnCardsPlayed?: string[];
+  turnCardsPlayedDetails?: CardData[];
   queuedEndTurnEffects?: any[];
   setEnemyVoltage3?: boolean;
-  [key: string]: any; // その他の特殊バフ用
+  [key: string]: any;
 }
 
 export interface PlayerState {
@@ -66,13 +78,33 @@ export interface GameState {
   setlist: { card: CardData; owner: 'player' | 'enemy' }[];
   enemyPlayedCard: CardData | null;
   isAnimating: boolean;
-  animations?: {                 // ★ ? を追加
+  animations?: {
     playerShake?: boolean;
     enemyShake?: boolean;
-    [key: string]: any;          // ★ 予期せぬアニメーション追加にも耐えられるように
+    playerDamage?: boolean;
+    enemyDamage?: boolean;
+    playerHeal?: boolean;
+    enemyHeal?: boolean;
+    playerShield?: boolean;
+    enemyShield?: boolean;
+    playerVoltage?: boolean;
+    enemyVoltage?: boolean;
+    [key: string]: any;
   };
   battleResult: 'WIN' | 'LOSE' | 'DRAW' | null;
   forceTurnEnd?: boolean;
   hostDisconnected?: boolean;
   guestDisconnected?: boolean;
+}
+
+export type FloatingEffectKind = 'damage' | 'damage_self' | 'heal' | 'voltage' | 'shield' | 'draw';
+
+export interface FloatingTextItem {
+  id: number;
+  x: number;
+  y: number;
+  text: string;
+  color: string;
+  cssClass: string;
+  kind?: FloatingEffectKind;
 }

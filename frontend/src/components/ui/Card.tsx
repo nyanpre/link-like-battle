@@ -1,42 +1,90 @@
+// src/components/ui/Card.tsx
 import React from 'react';
 import { Swords, Shield, HeartPulse, Zap } from 'lucide-react';
 import { CardData } from '../../types';
 
-// ★ これを上の行に追加（もし関数が同じファイル内になければインポートが必要です）
-// もし getCardBackground がこのファイル内に記述されているなら、そのまま残してください。
+export type UnitThemeClass = 'unit-cerise' | 'unit-doll' | 'unit-mira' | 'unit-all' | 'unit-neutral';
 
-export function getCardBackground(singing: string | undefined): string {
-  if (!singing) return '#c8c8c8';
-  if (singing.includes('スリーズブーケ') && singing.includes('DOLLCHESTRA') && singing.includes('みらくらぱーく')) {
-    return 'linear-gradient(135deg, #ffd6e0, #c5d8f0, #fff0b3)';
+/**
+ * Returns the WCAG-verified hue-tinted unit theme class for a card or unit name.
+ */
+export function getUnitThemeClass(singing: string | undefined): UnitThemeClass {
+  if (!singing) return 'unit-neutral';
+  if (
+    singing.includes('スリーズブーケ') &&
+    singing.includes('DOLLCHESTRA') &&
+    singing.includes('みらくらぱーく')
+  ) {
+    return 'unit-all';
   }
-  if (singing.includes('スリーズブーケ')) return '#ffd6e0';
-  if (singing.includes('DOLLCHESTRA')) return '#c5d8f0';
-  if (singing.includes('みらくらぱーく')) return '#fff0b3';
-  return '#EEEEEE';
+  if (singing.includes('スリーズブーケ')) return 'unit-cerise';
+  if (singing.includes('DOLLCHESTRA')) return 'unit-doll';
+  if (singing.includes('みらくらぱーく')) return 'unit-mira';
+  return 'unit-neutral';
 }
 
-export const StandardCard: React.FC<{ card: CardData }> = ({ card }) => {
-  // cardがundefinedの場合のガード処理を追加
+export function getCardBackground(singing: string | undefined): string {
+  const cls = getUnitThemeClass(singing);
+  switch (cls) {
+    case 'unit-cerise':
+      return 'var(--unit-cerise-bg)';
+    case 'unit-doll':
+      return 'var(--unit-doll-bg)';
+    case 'unit-mira':
+      return 'var(--unit-mira-bg)';
+    case 'unit-all':
+      return 'var(--unit-all-bg)';
+    default:
+      return 'var(--unit-neutral-bg)';
+  }
+}
+
+export const StandardCard: React.FC<{ card: CardData; className?: string }> = ({
+  card,
+  className = '',
+}) => {
   if (!card) return null;
+  const unitClass = getUnitThemeClass(card.歌唱);
 
   return (
-    <div className="card" style={{ background: getCardBackground(card.歌唱), margin: 0 }}>
-      <div className="card-cost">{card.コスト}</div>
+    <div className={`card ${unitClass} ${className}`.trim()}>
+      <div className="card-cost" aria-label={`コスト ${card.コスト}`}>
+        {card.コスト}
+      </div>
       <div className="card-title">{card.曲名}</div>
       <div className="card-tags">
         <span>{card.歌唱}</span>
         <span>{card.センター}</span>
       </div>
       <div className="card-stats">
-        {card.パワー && <span className="stat-item stat-power"><Swords size={12}/>{card.パワー}</span>}
-        {card.シールド && <span className="stat-item stat-shield"><Shield size={12}/>{card.シールド}</span>}
-        {card.ヒール && <span className="stat-item stat-heal"><HeartPulse size={12}/>{card.ヒール}</span>}
-        {card.ダメージ && <span className="stat-item stat-damage"><Zap size={12}/>{card.ダメージ}</span>}
+        {card.パワー ? (
+          <span className="stat-item stat-power">
+            <Swords size={12} aria-hidden="true" />
+            {card.パワー}
+          </span>
+        ) : null}
+        {card.シールド ? (
+          <span className="stat-item stat-shield">
+            <Shield size={12} aria-hidden="true" />
+            {card.シールド}
+          </span>
+        ) : null}
+        {card.ヒール ? (
+          <span className="stat-item stat-heal">
+            <HeartPulse size={12} aria-hidden="true" />
+            {card.ヒール}
+          </span>
+        ) : null}
+        {card.ダメージ ? (
+          <span className="stat-item stat-damage">
+            <Zap size={12} aria-hidden="true" />
+            {card.ダメージ}
+          </span>
+        ) : null}
       </div>
       <div className="card-effect">
-        {card.効果1 && <div style={{marginBottom:'4px'}}>{card.効果1}</div>}
-        {card.効果2 && <div>{card.効果2}</div>}
+        {card.効果1 && <div className="card-effect-line">{card.効果1}</div>}
+        {card.効果2 && <div className="card-effect-line">{card.効果2}</div>}
       </div>
     </div>
   );

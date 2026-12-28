@@ -1,0 +1,195 @@
+/* ==========================================================================
+   DESIGN TOKENS — Link! Like! Battle!
+   Aligned with DESIGN.md (tweakcn/shadcn semantics + Open Props + Leonardo/WCAG AA)
+   ========================================================================== */
+
+:root {
+  color-scheme: light;
+
+  /* --- Semantic Surface & Text Tokens (Light Mode, WCAG AA/AAA Verified) --- */
+  --background: #F8FAFC;
+  --foreground: #0F172A;
+  --card: #FFFFFF;
+  --card-foreground: #0F172A;
+  --popover: #FFFFFF;
+  --popover-foreground: #0F172A;
+  --muted: #F1F5F9;
+  --muted-foreground: #475569;
+  --border: #E2E8F0;
+  --border-strong: #CBD5E1;
+  --input-bg: #FFFFFF;
+  --overlay-bg: rgba(15, 23, 42, 0.62);
+
+  /* --- Semantic Brand & Action Tokens --- */
+  --primary: #C82D6B;
+  --primary-hover: #A92258;
+  --primary-foreground: #FFFFFF;
+  --primary-soft: #FCE1EC;
+
+  --secondary: #5B36B5;
+  --secondary-hover: #4A2A96;
+  --secondary-foreground: #FFFFFF;
+  --secondary-soft: #EDE9FE;
+
+  --accent: #007A91;
+  --accent-hover: #006377;
+  --accent-foreground: #FFFFFF;
+  --accent-soft: #E0F7FA;
+
+  --destructive: #C92A2A;
+  --destructive-hover: #A61E1E;
+  --destructive-foreground: #FFFFFF;
+  --destructive-soft: #FEE2E2;
+
+  --success: #117A4B;
+  --success-hover: #0D613B;
+  --success-foreground: #FFFFFF;
+  --success-soft: #DCFCE7;
+
+  --warning: #B45309;
+  --warning-soft: #FEF3C7;
+
+  --ring: #007A91;
+
+  /* --- School Idol Unit Card Palettes (Hue-Tinted Ink, Zero Raw Gray) --- */
+  --unit-cerise-bg: #FCE1EC;
+  --unit-cerise-fg: #4D1029;
+  --unit-cerise-muted: #7A2044;
+  --unit-cerise-border: #F2A7C3;
+
+  --unit-doll-bg: #DDEBF9;
+  --unit-doll-fg: #0F294A;
+  --unit-doll-muted: #1E4678;
+  --unit-doll-border: #98C1EB;
+
+  --unit-mira-bg: #FDF3C7;
+  --unit-mira-fg: #4A3104;
+  --unit-mira-muted: #734D0B;
+  --unit-mira-border: #F2CF66;
+
+  --unit-all-bg: linear-gradient(135deg, #FCE1EC 0%, #DDEBF9 52%, #FDF3C7 100%);
+  --unit-all-fg: #0F172A;
+  --unit-all-muted: #334155;
+  --unit-all-border: #CBD5E1;
+
+  --unit-neutral-bg: #F1F5F9;
+  --unit-neutral-fg: #0F172A;
+  --unit-neutral-muted: #475569;
+  --unit-neutral-border: #CBD5E1;
+
+  /* --- Battle Stat Semantic Colors (Verified >= 5.0:1 on #FFFFFF) --- */
+  --stat-power: #B91C1C;
+  --stat-shield: #1D4ED8;
+  --stat-heal: #15803D;
+  --stat-damage: #7E22CE;
+  --stat-voltage: #B45309;
+
+  /* --- Board Stage Surface --- */
+  --stage-bg: radial-gradient(circle at 50% 35%, #FFFFFF 0%, #F1F5F9 68%, #E2E8F0 100%);
+  --hud-surface: rgba(255, 255, 255, 0.92);
+  --hud-border: rgba(15, 23, 42, 0.1);
+
+  /* --- Open Props Aligned Typography --- */
+  --font-display: 'Outfit', 'Noto Sans JP', sans-serif;
+  --font-sans: 'Noto Sans JP', 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+
+  --text-display: clamp(1.9rem, 6.2vh, 3.6rem);
+  --text-h2: clamp(1.1rem, 2.6vh, 1.5rem);
+  --text-h3: clamp(0.875rem, 2vh, 1.05rem);
+  --text-body: clamp(0.8rem, 1.8vh, 0.9375rem);
+  --text-sm: clamp(0.72rem, 1.6vh, 0.84rem);
+  --text-xs: clamp(0.65rem, 1.4vh, 0.75rem);
+
+  /* --- Open Props Aligned Spacing (4px base) --- */
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.25rem;
+  --space-6: 1.5rem;
+  --space-8: 2rem;
+
+  /* --- Open Props Aligned Radii & Ratios --- */
+  --radius-1: 4px;
+  --radius-2: 8px;
+  --radius-3: 12px;
+  --radius-4: 16px;
+  --radius-round: 9999px;
+  --ratio-card: 5 / 7;
+
+  /* --- Open Props Aligned Shadows (Offset + Soft Blur, No Zero-Offset Glow) --- */
+  --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.06);
+  --shadow-md: 0 8px 24px -4px rgba(15, 23, 42, 0.12);
+  --shadow-lg: 0 20px 40px -12px rgba(15, 23, 42, 0.22);
+
+  /* --- Motion Curves --- */
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --dur-fast: 160ms;
+  --dur-base: 240ms;
+  --dur-slow: 420ms;
+
+  /* --- Safe Area Insets --- */
+  --safe-top: max(8px, env(safe-area-inset-top));
+  --safe-bottom: max(8px, env(safe-area-inset-bottom));
+  --safe-left: max(8px, env(safe-area-inset-left));
+  --safe-right: max(8px, env(safe-area-inset-right));
+}
+
+/* ==========================================================================
+   Dark Stage Mode ([data-theme="dark"]) — Verified WCAG AA/AAA
+   ========================================================================== */
+[data-theme='dark'] {
+  color-scheme: dark;
+
+  --background: #0B1020;
+  --foreground: #F1F5F9;
+  --card: #131B33;
+  --card-foreground: #F1F5F9;
+  --popover: #16203D;
+  --popover-foreground: #F1F5F9;
+  --muted: #1E2946;
+  --muted-foreground: #94A3B8;
+  --border: rgba(148, 163, 184, 0.2);
+  --border-strong: rgba(148, 163, 184, 0.36);
+  --input-bg: #1A2440;
+  --overlay-bg: rgba(2, 6, 23, 0.78);
+
+  --primary: #FF6FA5;
+  --primary-hover: #FF8AB6;
+  --primary-foreground: #1A0510;
+  --primary-soft: rgba(255, 111, 165, 0.18);
+
+  --secondary: #A78BFA;
+  --secondary-hover: #C4B5FD;
+  --secondary-foreground: #130B2E;
+  --secondary-soft: rgba(167, 139, 250, 0.18);
+
+  --accent: #22D3EE;
+  --accent-hover: #67E8F9;
+  --accent-foreground: #041E24;
+  --accent-soft: rgba(34, 211, 238, 0.16);
+
+  --destructive: #F87171;
+  --destructive-hover: #FCA5A5;
+  --destructive-foreground: #2A0707;
+  --destructive-soft: rgba(248, 113, 113, 0.18);
+
+  --success: #34D399;
+  --success-hover: #6EE7B7;
+  --success-foreground: #042317;
+  --success-soft: rgba(52, 211, 153, 0.16);
+
+  --warning: #FBBF24;
+  --warning-soft: rgba(251, 191, 36, 0.16);
+
+  --ring: #22D3EE;
+
+  --stage-bg: radial-gradient(circle at 50% 35%, #16213E 0%, #0B1020 72%, #070B16 100%);
+  --hud-surface: rgba(19, 27, 51, 0.92);
+  --hud-border: rgba(148, 163, 184, 0.24);
+
+  --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.35);
+  --shadow-md: 0 10px 28px -4px rgba(0, 0, 0, 0.5);
+  --shadow-lg: 0 24px 48px -12px rgba(0, 0, 0, 0.65);
+}

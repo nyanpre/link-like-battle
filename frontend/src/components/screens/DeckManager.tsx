@@ -1,10 +1,14 @@
 // src/components/screens/DeckManager.tsx
-import React, { useState, useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
+import type { User } from 'firebase/auth';
+import { Check, FolderOpen, Pencil, Save, X } from 'lucide-react';
 import { saveDecksToDB, loadDecksFromDB } from '../../utils/firebase';
-import { Save, Edit, Check, X } from 'lucide-react';
+import { useFeedback } from '../../context/FeedbackContext';
+import { sanitizeText } from '../../utils/security';
+import type { SavedDeck } from '../../types';
 
 interface DeckManagerProps {
-  user: any;
+  user: User;
   deckList: Record<string, number>;
   setDeckList: React.Dispatch<React.SetStateAction<Record<string, number>>>;
   selectedUnit: string | null;
@@ -13,71 +17,102 @@ interface DeckManagerProps {
   setCurrentDeckName: React.Dispatch<React.SetStateAction<string>>;
 }
 
-interface SavedDeck {
-  name: string;
-  unit: string;
-  deckList: Record<string, number>;
-}
-
-export const DeckManager: React.FC<DeckManagerProps> = ({ 
-  user, deckList, setDeckList, selectedUnit, setSelectedUnit, currentDeckName, setCurrentDeckName 
+export const DeckManager: React.FC<DeckManagerProps> = ({
+  user,
+  deckList,
+  setDeckList,
+  selectedUnit,
+  setSelectedUnit,
+  currentDeckName,
+  setCurrentDeckName,
 }) => {
-  const [savedDecks, setSavedDecks] = useState<(SavedDeck | null)[]>([null, null, null, null, null]);
+  const { showToast, confirm } = useFeedback();
+  const [savedDecks, setSavedDecks] = useState<(SavedDeck | null)[]>([
+    null,
+    null,
+    null,
+    null,
+    null,
+  ]);
   const [loading, setLoading] = useState(false);
   const [showModal, setShowModal] = useState<'save' | 'list' | null>(null);
-  
-  // 一覧での名前編集用State
+
   const [editSlotIndex, setEditSlotIndex] = useState<number | null>(null);
   const [editDeckName, setEditDeckName] = useState('');
 
   useEffect(() => {
-    if (user) {
-      loadDecksFromDB(user.uid).then(decks => {
+    if (!user?.uid) return;
+    let active = true;
+    loadDecksFromDB(user.uid)
+      .then((decks) => {
+        if (!active) return;
         const padded = [...decks];
         while (padded.length < 5) padded.push(null);
         setSavedDecks(padded.slice(0, 5));
-      });
-    }
+      })
+      .catch((err) => console.error('デッキ読込エラー:', err));
+    return () => {
+      active = false;
+    };
   }, [user]);
+
+  useEffect(() => {
+    if (!showModal) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setShowModal(null);
+        setEditSlotIndex(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [showModal]);
 
   const handleSaveToSlot = async (slotIndex: number) => {
     if (!selectedUnit || Object.keys(deckList).length === 0) {
-      alert('デッキが空か、ユニットが選択されていません。');
+      showToast('デッキが空か、ユニットが選択されていません。', 'error');
       return;
     }
-    const newName = currentDeckName || `デッキ ${slotIndex + 1}`;
+    const newName = sanitizeText(currentDeckName, 15, `デッキ ${slotIndex + 1}`);
     const newDecks = [...savedDecks];
     newDecks[slotIndex] = { name: newName, unit: selectedUnit, deckList };
-    
+
     setLoading(true);
     try {
       await saveDecksToDB(user.uid, newDecks);
       setSavedDecks(newDecks);
       setCurrentDeckName(newName);
       setShowModal(null);
-      alert('デッキを保存しました！');
-    } catch (e) {
-      alert('保存に失敗しました。');
+      showToast(`スロット${slotIndex + 1}に「${newName}」を保存しました。`, 'success');
+    } catch {
+      showToast('デッキの保存に失敗しました。', 'error');
+    } finally {
+      setLoading(false);
     }
-    setLoading(false);
   };
 
-  const handleLoad = (slotIndex: number) => {
+  const handleLoad = async (slotIndex: number) => {
     const target = savedDecks[slotIndex];
     if (!target) return;
-    if (window.confirm(`「${target.name}」を読み込みますか？\n（現在の編集内容は失われます）`)) {
+    const accepted = await confirm({
+      title: '保存デッキを読み込みますか？',
+      message: `「${target.name}」を読み込みます。\n現在の編集内容は上書きされます。`,
+      confirmLabel: '読み込む',
+    });
+    if (accepted) {
       setSelectedUnit(target.unit);
       setDeckList(target.deckList);
       setCurrentDeckName(target.name);
       setShowModal(null);
+      showToast(`「${target.name}」を読み込みました。`, 'success');
     }
   };
 
   const handleSaveEditName = async (slotIndex: number) => {
     const target = savedDecks[slotIndex];
     if (!target) return;
-    
-    const newName = editDeckName || `デッキ ${slotIndex + 1}`;
+
+    const newName = sanitizeText(editDeckName, 15, `デッキ ${slotIndex + 1}`);
     const newDecks = [...savedDecks];
     newDecks[slotIndex] = { ...target, name: newName };
 
@@ -89,86 +124,173 @@ export const DeckManager: React.FC<DeckManagerProps> = ({
       if (currentDeckName === target.name) {
         setCurrentDeckName(newName);
       }
-    } catch (e) {
-      alert('名前の変更に失敗しました。');
+      showToast('デッキ名を変更しました。', 'success');
+    } catch {
+      showToast('名前の変更に失敗しました。', 'error');
+    } finally {
+      setLoading(false);
     }
-    setLoading(false);
   };
 
   return (
-    <div style={{ display: 'flex', gap: '0.4rem' }}>
-      <button onClick={() => setShowModal('list')} style={{ padding: '0.2rem 0.6rem', fontSize: '0.7rem', background: '#3b82f6', color: 'white', border: 'none', borderRadius: '4px', cursor: 'pointer', fontWeight: 'bold', display: 'flex', justifyContent: 'center', alignItems: 'center', gap: '4px' }}>
-        <Edit size={14} /> デッキ編集
+    <>
+      <button
+        type="button"
+        className="btn btn-outline btn-sm"
+        onClick={() => setShowModal('list')}
+      >
+        <FolderOpen size={14} aria-hidden="true" />
+        <span>読込 / 編集</span>
       </button>
-      <button onClick={() => setShowModal('save')} style={{ padding: '0.2rem 0.6rem', fontSize: '0.7rem', background: '#10b981', color: 'white', border: 'none', borderRadius: '4px', cursor: 'pointer', fontWeight: 'bold', display: 'flex', justifyContent: 'center', alignItems: 'center', gap: '4px' }}>
-        <Save size={14} /> デッキ保存
+      <button
+        type="button"
+        className="btn btn-success btn-sm"
+        onClick={() => setShowModal('save')}
+      >
+        <Save size={14} aria-hidden="true" />
+        <span>保存</span>
       </button>
 
-      {/* モーダルUI */}
       {showModal && (
-        <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, background: 'rgba(0,0,0,0.8)', display: 'flex', justifyContent: 'center', alignItems: 'center', zIndex: 1000 }}>
-          <div style={{ background: '#1f2937', padding: '24px', borderRadius: '12px', width: '420px', color: 'white', border: '1px solid #374151' }}>
-            <h3 style={{ marginTop: 0, borderBottom: '1px solid #374151', paddingBottom: '12px', display: 'flex', alignItems: 'center', gap: '8px' }}>
-              {showModal === 'save' ? <><Save size={20} /> 現在のデッキを保存 (最大5枠)</> : <><Edit size={20} /> デッキ一覧 / 編集</>}
-            </h3>
-
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginTop: '16px' }}>
-              {savedDecks.map((deck, i) => (
-                <div key={i} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: '#374151', padding: '10px 12px', borderRadius: '6px' }}>
-                  <div style={{ flex: 1, display: 'flex', alignItems: 'center', gap: '8px', marginRight: '10px', overflow: 'hidden' }}>
-                    <span style={{ fontWeight: 'bold', color: '#9ca3af', flexShrink: 0 }}>{i + 1}</span>
-                    
-                    {editSlotIndex === i ? (
-                      <input 
-                        type="text" 
-                        value={editDeckName} 
-                        onChange={e => setEditDeckName(e.target.value)} 
-                        maxLength={15}
-                        style={{ width: '100%', padding: '4px 8px', borderRadius: '4px', border: '1px solid #3b82f6', background: '#1f2937', color: 'white', outline: 'none' }}
-                        autoFocus
-                      />
-                    ) : (
-                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: deck ? 'white' : '#6b7280' }}>
-                        {deck ? deck.name : '空き枠'}
-                      </span>
-                    )}
-                  </div>
-
-                  <div style={{ display: 'flex', gap: '6px', flexShrink: 0 }}>
-                    {showModal === 'list' ? (
-                      editSlotIndex === i ? (
-                        <>
-                          <button onClick={() => handleSaveEditName(i)} disabled={loading} style={{ padding: '4px 8px', background: '#10b981', color: 'white', border: 'none', borderRadius: '4px', cursor: 'pointer', display: 'flex', alignItems: 'center' }}><Check size={14}/></button>
-                          <button onClick={() => setEditSlotIndex(null)} disabled={loading} style={{ padding: '4px 8px', background: '#6b7280', color: 'white', border: 'none', borderRadius: '4px', cursor: 'pointer', display: 'flex', alignItems: 'center' }}><X size={14}/></button>
-                        </>
-                      ) : (
-                        <>
-                          <button onClick={() => { setEditSlotIndex(i); setEditDeckName(deck?.name || `デッキ ${i + 1}`); }} disabled={loading || !deck} style={{ padding: '4px 8px', background: '#6b7280', color: 'white', border: 'none', borderRadius: '4px', cursor: (!deck) ? 'not-allowed' : 'pointer', opacity: (!deck) ? 0.3 : 1 }}>編集</button>
-                          <button onClick={() => handleLoad(i)} disabled={loading || !deck} style={{ padding: '4px 8px', background: '#3b82f6', color: 'white', border: 'none', borderRadius: '4px', cursor: (!deck) ? 'not-allowed' : 'pointer', opacity: (!deck) ? 0.3 : 1 }}>読込</button>
-                        </>
-                      )
-                    ) : (
-                      <button 
-                        onClick={() => handleSaveToSlot(i)}
-                        disabled={loading}
-                        style={{ padding: '4px 12px', background: '#10b981', color: 'white', border: 'none', borderRadius: '4px', cursor: 'pointer' }}
-                      >
-                        {deck ? '上書き' : '保存'}
-                      </button>
-                    )}
-                  </div>
-                </div>
-              ))}
+        <div
+          className="dialog-overlay"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="deck-manager-title"
+          onClick={() => {
+            setShowModal(null);
+            setEditSlotIndex(null);
+          }}
+        >
+          <div className="dialog-panel" onClick={(e) => e.stopPropagation()}>
+            <div className="dialog-header">
+              <h2 id="deck-manager-title" className="dialog-title">
+                {showModal === 'save' ? (
+                  <>
+                    <Save size={18} aria-hidden="true" />
+                    <span>現在のデッキを保存（最大5枠）</span>
+                  </>
+                ) : (
+                  <>
+                    <FolderOpen size={18} aria-hidden="true" />
+                    <span>保存済みデッキ一覧</span>
+                  </>
+                )}
+              </h2>
+              <button
+                type="button"
+                className="btn btn-ghost btn-icon"
+                onClick={() => {
+                  setShowModal(null);
+                  setEditSlotIndex(null);
+                }}
+                aria-label="閉じる"
+              >
+                <X size={18} aria-hidden="true" />
+              </button>
             </div>
 
-            <div style={{ marginTop: '20px', textAlign: 'right' }}>
-              <button onClick={() => { setShowModal(null); setEditSlotIndex(null); }} style={{ padding: '8px 16px', background: 'transparent', color: '#9ca3af', border: '1px solid #4b5563', borderRadius: '6px', cursor: 'pointer' }}>
+            <div className="dialog-body">
+              <div className="deck-slots-list">
+                {savedDecks.map((deck, i) => (
+                  <div key={i} className="deck-slot-item">
+                    <div className="deck-slot-left">
+                      <span className="deck-slot-index">{i + 1}</span>
+                      {editSlotIndex === i ? (
+                        <input
+                          type="text"
+                          className="form-input"
+                          value={editDeckName}
+                          onChange={(e) => setEditDeckName(e.target.value)}
+                          maxLength={15}
+                          autoFocus
+                          style={{ padding: '4px 8px', fontSize: 'var(--text-sm)' }}
+                        />
+                      ) : (
+                        <span className={`deck-slot-name ${deck ? '' : 'is-empty'}`}>
+                          {deck ? `${deck.name}（${deck.unit}）` : '空きスロット'}
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="deck-slot-actions">
+                      {showModal === 'list' ? (
+                        editSlotIndex === i ? (
+                          <>
+                            <button
+                              type="button"
+                              className="btn btn-success btn-sm"
+                              onClick={() => handleSaveEditName(i)}
+                              disabled={loading}
+                              aria-label="名前を確定"
+                            >
+                              <Check size={14} aria-hidden="true" />
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-outline btn-sm"
+                              onClick={() => setEditSlotIndex(null)}
+                              disabled={loading}
+                              aria-label="編集をキャンセル"
+                            >
+                              <X size={14} aria-hidden="true" />
+                            </button>
+                          </>
+                        ) : (
+                          <>
+                            <button
+                              type="button"
+                              className="btn btn-outline btn-sm"
+                              onClick={() => {
+                                setEditSlotIndex(i);
+                                setEditDeckName(deck?.name || `デッキ ${i + 1}`);
+                              }}
+                              disabled={loading || !deck}
+                            >
+                              <Pencil size={13} aria-hidden="true" />
+                              <span>名前</span>
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-accent btn-sm"
+                              onClick={() => handleLoad(i)}
+                              disabled={loading || !deck}
+                            >
+                              読込
+                            </button>
+                          </>
+                        )
+                      ) : (
+                        <button
+                          type="button"
+                          className="btn btn-success btn-sm"
+                          onClick={() => handleSaveToSlot(i)}
+                          disabled={loading}
+                        >
+                          {deck ? '上書き' : '保存'}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="dialog-footer">
+              <button
+                type="button"
+                className="btn btn-outline"
+                onClick={() => {
+                  setShowModal(null);
+                  setEditSlotIndex(null);
+                }}
+              >
                 閉じる
               </button>
             </div>
           </div>
         </div>
       )}
-    </div>
+    </>
   );
 };

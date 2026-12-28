@@ -1,20 +1,31 @@
 // src/components/ui/SetlistBoard.tsx
-import React, { useState } from 'react';
-import { GameState } from '../../types';
+import React, { useEffect, useState } from 'react';
+import { History, X } from 'lucide-react';
+import { CardData, GameState } from '../../types';
 import { StandardCard } from './Card';
 
 interface SetlistBoardProps {
   gameState: GameState;
-  setSelectedCard?: (card: any) => void;
+  setSelectedCard?: (card: CardData | null) => void;
 }
 
 export const SetlistBoard: React.FC<SetlistBoardProps> = ({ gameState, setSelectedCard }) => {
   const { setlist } = gameState;
   const [showModal, setShowModal] = useState(false);
 
+  useEffect(() => {
+    if (!showModal) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowModal(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [showModal]);
+
   if (!setlist || setlist.length === 0) return null;
 
-  // 使用カードを開くときの処理（貫通防止）
+  const visibleStack = setlist.slice(-5);
+
   const handleStackClick = (e: React.MouseEvent) => {
     e.stopPropagation();
     e.preventDefault();
@@ -23,61 +34,84 @@ export const SetlistBoard: React.FC<SetlistBoardProps> = ({ gameState, setSelect
 
   return (
     <>
-      {/* 盤面中央のスタック */}
-      <div 
-        style={{ 
-          position: 'absolute', 
-          top: '50%', 
-          left: '50%', 
-          // ★ 修正: 前回の -3px からさらに 8px 上へ (-11px)
-          transform: 'translateY(-45px)', 
-          zIndex: 40 
-        }}
-      >
-        {setlist.map((item: any, idx: number) => {
+      <div className="setlist-stack" aria-label={`セットリスト履歴（${setlist.length}枚）`}>
+        {visibleStack.map((item: any, idx: number) => {
           const actualCard = item.card ? item.card : item;
-          const offset = Math.min(idx * 4, 16);
-          const isLatest = idx === setlist.length - 1;
-          
+          const offset = idx * 4;
+          const isLatest = idx === visibleStack.length - 1;
+
           return (
-            <div 
-              key={idx} 
-              style={{ 
-                position: 'absolute', 
-                // カードの中心を基準に、重ねる分のoffsetを加えて配置
-                transform: `translate(calc(-50% + ${offset}px), calc(-50% + ${offset}px))`, 
-                zIndex: idx, 
-                filter: isLatest ? 'none' : 'brightness(0.85)',
+            <div
+              key={idx}
+              className={`setlist-item ${isLatest ? 'is-latest border-beam-wrap' : ''}`}
+              style={{
+                transform: `translate(calc(-50% + ${offset}px), calc(-50% + ${offset}px))`,
+                zIndex: idx + 1,
+                filter: isLatest ? 'none' : 'brightness(0.84)',
                 pointerEvents: isLatest ? 'auto' : 'none',
-                cursor: isLatest ? 'pointer' : 'default'
+                cursor: isLatest ? 'pointer' : 'default',
               }}
               onClick={isLatest ? handleStackClick : undefined}
+              role={isLatest ? 'button' : undefined}
+              tabIndex={isLatest ? 0 : undefined}
+              aria-label={isLatest ? `セットリスト履歴を開く（全${setlist.length}枚）` : undefined}
+              onKeyDown={
+                isLatest
+                  ? (e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        setShowModal(true);
+                      }
+                    }
+                  : undefined
+              }
             >
               <StandardCard card={actualCard} />
+              {isLatest && <span className="setlist-count-chip">{setlist.length}枚</span>}
             </div>
           );
         })}
       </div>
 
-      {/* 一覧モーダル */}
       {showModal && (
-        <div className="modal-overlay" onClick={() => setShowModal(false)}>
-          <div className="modal-content" onClick={e => e.stopPropagation()}>
-            <div className="modal-header">
-              <h2 style={{ margin: 0 }}>使用したカード ({setlist.length}枚)</h2>
-              <button className="modal-close" onClick={() => setShowModal(false)}>閉じる</button>
+        <div
+          className="dialog-overlay"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="setlist-modal-title"
+          onClick={() => setShowModal(false)}
+        >
+          <div className="dialog-panel dialog-panel-lg" onClick={(e) => e.stopPropagation()}>
+            <div className="dialog-header">
+              <h2 id="setlist-modal-title" className="dialog-title">
+                <History size={18} aria-hidden="true" />
+                <span>セットリスト履歴（{setlist.length}枚）</span>
+              </h2>
+              <button
+                type="button"
+                className="btn btn-ghost btn-icon"
+                onClick={() => setShowModal(false)}
+                aria-label="閉じる"
+              >
+                <X size={18} aria-hidden="true" />
+              </button>
             </div>
-            <div className="modal-grid">
-              {[...setlist].reverse().map((item: any, idx: number) => {
-                const actualCard = item.card ? item.card : item;
-                return (
-                  <div key={idx} onClick={() => { 
-                    if (setSelectedCard) setSelectedCard({ ...actualCard, _isPreviewOnly: true }); 
-                  }}>
-                    <StandardCard card={actualCard} />
-                  </div>
-                );
-              })}
+            <div className="dialog-body">
+              <div className="modal-card-grid">
+                {[...setlist].reverse().map((item: any, idx: number) => {
+                  const actualCard = item.card ? item.card : item;
+                  return (
+                    <div
+                      key={idx}
+                      onClick={() => {
+                        if (setSelectedCard) setSelectedCard({ ...actualCard, _isPreviewOnly: true });
+                      }}
+                    >
+                      <StandardCard card={actualCard} />
+                    </div>
+                  );
+                })}
+              </div>
             </div>
           </div>
         </div>

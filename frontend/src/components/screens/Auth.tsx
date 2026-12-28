@@ -1,9 +1,14 @@
+// src/components/screens/Auth.tsx
 import React, { useState } from 'react';
+import { AlertCircle, Eye, EyeOff, LogIn, Moon, Sun, UserPlus, Users } from 'lucide-react';
 import { loginWithEmail, signUpWithEmail, loginAsGuest } from '../../utils/firebase';
+import { useTheme } from '../../context/ThemeContext';
 
 export const Auth: React.FC = () => {
+  const { theme, toggleTheme } = useTheme();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [isSignUp, setIsSignUp] = useState(false);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
@@ -19,9 +24,17 @@ export const Auth: React.FC = () => {
         await loginWithEmail(email, password);
       }
     } catch (err: any) {
-      if (err.code === 'auth/invalid-credential') setError('メールアドレスかパスワードが間違っています。');
-      else if (err.code === 'auth/email-already-in-use') setError('このメールアドレスは既に登録されています。');
-      else setError(err.message || '認証に失敗しました。');
+      if (err.code === 'auth/invalid-credential' || err.code === 'auth/wrong-password') {
+        setError('メールアドレスかパスワードが間違っています。');
+      } else if (err.code === 'auth/email-already-in-use') {
+        setError('このメールアドレスは既に登録されています。');
+      } else if (err.code === 'auth/weak-password') {
+        setError('パスワードは6文字以上で設定してください。');
+      } else if (err.code === 'auth/too-many-requests') {
+        setError('試行回数が上限に達しました。しばらくしてから再度お試しください。');
+      } else {
+        setError('認証に失敗しました。入力内容と通信環境を確認してください。');
+      }
     } finally {
       setLoading(false);
     }
@@ -32,77 +45,125 @@ export const Auth: React.FC = () => {
     setLoading(true);
     try {
       await loginAsGuest();
-    } catch (err: any) {
-      setError(err.message || 'ゲストログインに失敗しました。');
+    } catch {
+      setError('ゲストログインに失敗しました。もう一度お試しください。');
     } finally {
       setLoading(false);
     }
   };
 
   return (
-    <div style={{ width: '100%', height: '100%', backgroundColor: 'var(--bg-dark, #111827)', color: 'white', display: 'flex', justifyContent: 'center', alignItems: 'center', overflow: 'hidden' }}>
-      
-      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', width: '100%' }}>
-        
-        <h1 style={{ fontSize: 'min(2.5rem, 8vh)', marginBottom: 'min(1rem, 2vh)', fontFamily: 'Outfit', color: 'var(--primary, #60a5fa)', textShadow: '0 0 10px rgba(96, 165, 250, 0.5)', textAlign: 'center' }}>
-          LINK LIKE BATTLE
-        </h1>
-        
-        <div style={{ backgroundColor: 'rgba(31, 41, 55, 0.8)', padding: 'min(2.5rem, 3vh) min(2.5rem, 5vw)', borderRadius: '12px', width: 'min(320px, 85vw)', boxShadow: '0 8px 32px rgba(0,0,0,0.5)', backdropFilter: 'blur(4px)', border: '1px solid rgba(255,255,255,0.1)', boxSizing: 'border-box' }}>
-          <h2 style={{ textAlign: 'center', marginBottom: 'min(1.5rem, 3vh)', fontSize: 'min(1.5rem, 4.5vh)', marginTop: -3 }}>{isSignUp ? '【新規アカウント登録】' : '【ログイン】'}</h2>
-          
-          <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 'min(1.25rem, 2vh)' }}>
-            <input 
-              type="email" 
-              placeholder="メールアドレス" 
-              value={email} 
-              onChange={(e) => setEmail(e.target.value)} 
-              required 
-              style={{ padding: 'min(0.75rem, 2vh)', borderRadius: '6px', border: 'none', outline: 'none', backgroundColor: '#374151', color: 'white', fontSize: 'min(1rem, 4vh)' }} 
-            />
-            <input 
-              type="password" 
-              placeholder="パスワード (6文字以上)" 
-              value={password} 
-              onChange={(e) => setPassword(e.target.value)} 
-              required 
-              minLength={6}
-              style={{ padding: 'min(0.75rem, 2vh)', borderRadius: '6px', border: 'none', outline: 'none', backgroundColor: '#374151', color: 'white', fontSize: 'min(1rem, 4vh)' }} 
-            />
-            
-            {error && <p style={{ color: '#ef4444', fontSize: 'min(0.875rem, 3vh)', margin: '0', textAlign: 'center' }}>{error}</p>}
-            
-            <button type="submit" disabled={loading} style={{ padding: 'min(0.75rem, 2vh)', backgroundColor: 'var(--primary, #3b82f6)', color: 'white', border: 'none', borderRadius: '6px', cursor: 'pointer', fontWeight: 'bold', fontSize: 'min(1.1rem, 4.5vh)', transition: 'background-color 0.2s' }}>
-              {loading ? '通信中...' : (isSignUp ? '登録してはじめる' : 'ログイン')}
+    <div className="screen-shell">
+      <div className="screen-topbar">
+        <div />
+        <button
+          type="button"
+          className="btn btn-outline btn-icon"
+          onClick={toggleTheme}
+          aria-label={theme === 'dark' ? 'ライトモードへ切替' : 'ダークステージモードへ切替'}
+          title={theme === 'dark' ? 'ライトモードへ切替' : 'ダークステージモードへ切替'}
+        >
+          {theme === 'dark' ? <Sun size={18} aria-hidden="true" /> : <Moon size={18} aria-hidden="true" />}
+        </button>
+      </div>
+
+      <main className="auth-center">
+        <header className="auth-brand">
+          <h1 className="auth-brand-title">
+            <span className="auth-brand-accent">Link! Like!</span> Battle!
+          </h1>
+          <p className="auth-brand-sub">スクールアイドル楽曲カードバトル</p>
+        </header>
+
+        <section className="auth-card" aria-labelledby="auth-heading">
+          <h2 id="auth-heading" className="auth-card-title">
+            {isSignUp ? '新規アカウント登録' : 'ログイン'}
+          </h2>
+
+          <form onSubmit={handleSubmit} className="auth-form">
+            <div className="form-field">
+              <label htmlFor="auth-email" className="form-label">
+                メールアドレス
+              </label>
+              <input
+                id="auth-email"
+                type="email"
+                className="form-input"
+                placeholder="name@example.com"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                autoComplete="email"
+                required
+              />
+            </div>
+
+            <div className="form-field">
+              <label htmlFor="auth-password" className="form-label">
+                パスワード（6文字以上）
+              </label>
+              <div className="form-input-wrap">
+                <input
+                  id="auth-password"
+                  type={showPassword ? 'text' : 'password'}
+                  className="form-input form-input-with-action"
+                  placeholder="6文字以上で入力"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  autoComplete={isSignUp ? 'new-password' : 'current-password'}
+                  required
+                  minLength={6}
+                />
+                <button
+                  type="button"
+                  className="form-input-action"
+                  onClick={() => setShowPassword((prev) => !prev)}
+                  aria-label={showPassword ? 'パスワードを隠す' : 'パスワードを表示'}
+                >
+                  {showPassword ? <EyeOff size={16} aria-hidden="true" /> : <Eye size={16} aria-hidden="true" />}
+                </button>
+              </div>
+            </div>
+
+            {error && (
+              <p className="form-error" role="alert">
+                <AlertCircle size={15} aria-hidden="true" />
+                <span>{error}</span>
+              </p>
+            )}
+
+            <button type="submit" disabled={loading} className="btn btn-primary btn-lg">
+              {isSignUp ? <UserPlus size={18} aria-hidden="true" /> : <LogIn size={18} aria-hidden="true" />}
+              {loading ? '通信中...' : isSignUp ? '登録してはじめる' : 'ログイン'}
             </button>
           </form>
 
-          <div style={{ marginTop: 'min(1rem, 2vh)', textAlign: 'center' }}>
-            <button 
-              type="button" 
-              onClick={() => { setIsSignUp(!isSignUp); setError(''); }} 
-              style={{ background: 'none', border: 'none', color: '#e6e6e6', textDecoration: 'underline', cursor: 'pointer', fontSize: 'min(0.9rem, 3.5vh)' }}
+          <div className="auth-switch-row">
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={() => {
+                setIsSignUp((prev) => !prev);
+                setError('');
+              }}
             >
               {isSignUp ? 'すでにアカウントをお持ちの方はこちら' : '新しくアカウントを作る方はこちら'}
             </button>
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', margin: 'min(1.5rem, 1vh) 0' }}>
-            <div style={{ flex: 1, height: '1px', backgroundColor: '#4b5563' }}></div>
-            <span style={{ padding: '0 10px', color: '#9ca3af', fontSize: 'min(0.875rem, 3vh)' }}>または</span>
-            <div style={{ flex: 1, height: '1px', backgroundColor: '#4b5563' }}></div>
-          </div>
+          <div className="auth-divider">または</div>
 
-          <button 
-            onClick={handleGuest} 
+          <button
+            type="button"
+            onClick={handleGuest}
             disabled={loading}
-            style={{ width: '100%', padding: 'min(0.75rem, 2vh)', backgroundColor: 'transparent', color: 'white', border: '1px solid #6b7280', borderRadius: '6px', cursor: 'pointer', fontWeight: 'bold', fontSize: 'min(1rem, 4vh)', transition: 'background-color 0.2s' }}
+            className="btn btn-outline btn-lg"
+            style={{ width: '100%' }}
           >
-            ログインせずに遊ぶ (ゲスト)
+            <Users size={18} aria-hidden="true" />
+            ログインせずに遊ぶ（ゲスト）
           </button>
-        </div>
-        
-      </div>
+        </section>
+      </main>
     </div>
   );
 };

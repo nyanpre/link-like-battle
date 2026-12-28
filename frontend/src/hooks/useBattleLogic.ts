@@ -2,7 +2,8 @@
 import { useState, useEffect, useRef } from 'react';
 import { getCalculatedCost, applyCardEffects, drawCard as engineDrawCard } from '../utils/battleEngine';
 import { buildDeckFromList, generateCPUDeck, createInitialState } from '../utils/gameLogic';
-import { GameState, CardData } from '../types';
+import { GameState, CardData, FloatingEffectKind, FloatingTextItem, GameMode, ScreenName } from '../types';
+import { useFeedback } from '../context/FeedbackContext';
 
 const VOLTAGE_FIRST = [0,1,1,2,2,3,3,4,4,5,5,6,6,7,7,8,8,9,9,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10];
 const VOLTAGE_SECOND = [0,2,2,2,3,3,4,4,5,5,6,6,7,7,8,8,9,9,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10];
@@ -23,10 +24,10 @@ function getDrawCount(isFirstPlayer: boolean, globalTurn: number) {
 interface UseBattleLogicProps {
   gameState: GameState;
   setGameState: React.Dispatch<React.SetStateAction<GameState | null>>;
-  gameMode: string | null;
+  gameMode: GameMode;
   roomId: string;
   isHost: boolean;
-  setScreen: (screen: string) => void;
+  setScreen: (screen: ScreenName) => void;
   selectedCard: CardData | null;
   setSelectedCard: (card: CardData | null) => void;
   syncDB: (state: GameState) => void; 
@@ -35,7 +36,8 @@ interface UseBattleLogicProps {
 export const useBattleLogic = ({
   gameState, setGameState, gameMode, isHost, syncDB
 }: UseBattleLogicProps) => {
-  const [damageTexts, setDamageTexts] = useState<{id: number, x: number, y: number, text: string, color: string, cssClass: string}[]>([]);
+  const { confirm } = useFeedback();
+  const [damageTexts, setDamageTexts] = useState<FloatingTextItem[]>([]);
   const [showDiscard, setShowDiscard] = useState<{ show: boolean, owner: 'player' | 'enemy' | null }>({ show: false, owner: null });
   const [overdrawnCards, setOverdrawnCards] = useState<{id: number, card: CardData, isPlayer: boolean}[]>([]);
   const [selectFromDiscard, setSelectFromDiscard] = useState<{ show: boolean, maxCost: number, excludeId?: string, reason: string } | null>(null);
@@ -132,14 +134,22 @@ export const useBattleLogic = ({
     }
   }, [gameState?.turnBanner, gameState?.isCoinFlipPhase, setGameState]);
 
-  const addDamageText = (x: number, y: number, text: string, color = '#ef4444', cssClass = 'damage-text') => {
+  const addDamageText = (
+    x: number,
+    y: number,
+    text: string,
+    color = '#ef4444',
+    cssClass = 'damage-text',
+    kind: FloatingEffectKind = 'damage'
+  ) => {
     const id = Math.random();
-    setDamageTexts(prev => [...prev, { id, x, y, text, color, cssClass }]);
-    // ★ 修正1: 1200 から 1500 に変更（テキストが画面に留まる時間を長くする）
+    setDamageTexts(prev => [...prev, { id, x, y, text, color, cssClass, kind }]);
     setTimeout(() => { setDamageTexts(prev => prev.filter(dt => dt.id !== id)); }, 1500); 
   };
 
-  const addDrawEffect = (x: number, y: number, text: string) => { addDamageText(x, y, text, '#3b82f6', 'draw-effect-text'); };
+  const addDrawEffect = (x: number, y: number, text: string) => {
+    addDamageText(x, y, text, '#007A91', 'draw-effect-text', 'draw');
+  };
 
   const triggerAnimation = (target: string, type: string) => {
     const key = `${target}${type}`; // 例: "playerDamage", "enemyHeal"
@@ -405,30 +415,30 @@ export const useBattleLogic = ({
             if (ev.type === 'damage') {
               const isTargetPlayer = ev.data.target === 'player';
               const baseY = isTargetPlayer ? window.innerHeight - 200 : 200;
-              addDamageText(offsetX, baseY - offsetY, `-${ev.data.value}`, '#ef4444', 'damage-text');
-              triggerAnimation(isTargetPlayer ? 'player' : 'enemy', 'Shake');  // ★揺らす
-              triggerAnimation(isTargetPlayer ? 'player' : 'enemy', 'Damage'); // ★赤く光らせる
+              addDamageText(offsetX, baseY - offsetY, `-${ev.data.value}`, '#B91C1C', 'damage-text', 'damage');
+              triggerAnimation(isTargetPlayer ? 'player' : 'enemy', 'Shake');
+              triggerAnimation(isTargetPlayer ? 'player' : 'enemy', 'Damage');
             }
             if (ev.type === 'damage_self') {
               const baseY = isPlayer ? window.innerHeight - 200 : 200;
-              addDamageText(offsetX, baseY - offsetY, `-${ev.data.value}`, '#ff6b35', 'damage-text');
-              triggerAnimation(isPlayer ? 'player' : 'enemy', 'Shake');  // ★揺らす
-              triggerAnimation(isPlayer ? 'player' : 'enemy', 'Damage'); // ★赤く光らせる
+              addDamageText(offsetX, baseY - offsetY, `-${ev.data.value}`, '#7E22CE', 'damage-text', 'damage_self');
+              triggerAnimation(isPlayer ? 'player' : 'enemy', 'Shake');
+              triggerAnimation(isPlayer ? 'player' : 'enemy', 'Damage');
             }
             if (ev.type === 'heal') {
               const baseY = isPlayer ? window.innerHeight - 200 : 200;
-              addDamageText(offsetX, baseY - offsetY, `+${ev.data.value}`, '#10b981', 'heal-text');
-              triggerAnimation(isPlayer ? 'player' : 'enemy', 'Heal'); // ★緑に光らせる
+              addDamageText(offsetX, baseY - offsetY, `+${ev.data.value}`, '#15803D', 'heal-text', 'heal');
+              triggerAnimation(isPlayer ? 'player' : 'enemy', 'Heal');
             }
             if (ev.type === 'voltage') {
               const baseY = isPlayer ? window.innerHeight - 200 : 200;
-              addDamageText(offsetX, baseY - offsetY, `+⚡${ev.data.value}`, '#f59e0b', 'voltage-text');
-              triggerAnimation(isPlayer ? 'player' : 'enemy', 'Voltage'); // ★黄色に光らせる
+              addDamageText(offsetX, baseY - offsetY, `+${ev.data.value}`, '#B45309', 'voltage-text', 'voltage');
+              triggerAnimation(isPlayer ? 'player' : 'enemy', 'Voltage');
             }
             if (ev.type === 'shield') {
               const baseY = isPlayer ? window.innerHeight - 200 : 200;
-              addDamageText(offsetX, baseY - offsetY, `+🛡${ev.data.value}`, '#3b82f6', 'shield-text');
-              triggerAnimation(isPlayer ? 'player' : 'enemy', 'Shield'); // ★青く光らせる
+              addDamageText(offsetX, baseY - offsetY, `+${ev.data.value}`, '#1D4ED8', 'shield-text', 'shield');
+              triggerAnimation(isPlayer ? 'player' : 'enemy', 'Shield');
             }
             if (ev.type === 'draw') {
               const baseY = isPlayer ? window.innerHeight / 2 : window.innerHeight / 2 - 60;
@@ -443,7 +453,6 @@ export const useBattleLogic = ({
           }, delay);
         });
 
-        // ★ 修正3: 効果全体が終わるまでの合計待機時間も 600 -> 1000 に変更
         const totalDelay = Math.max(effectIndex * 1000, 1000); 
         const forceTurnEnd = newState.forceTurnEnd;
 
@@ -452,7 +461,7 @@ export const useBattleLogic = ({
              if (!current) return current;
              const finalState = { ...current, isAnimating: false, enemyPlayedCard: null };
              if (gameMode === 'online' && isPlayer) {
-               syncDB(finalState); // ★ DB保存を委託
+               syncDB(finalState);
              }
              return finalState;
            });
@@ -498,23 +507,25 @@ export const useBattleLogic = ({
                 ...prev,
                 player: { ...prev.player, currentVoltage: newVoltage, specialUsed: true }
             };
-            if (gameMode === 'online') syncDB(newState); // ★ DB保存を委託
+            if (gameMode === 'online') syncDB(newState);
             return newState;
         });
     }
   };
 
-  // ★ フェーズ4：サレンダー（降参）処理
-  const handleSurrender = () => {
-    // 誤操作防止の確認ダイアログ
-    if (window.confirm("本当に降参しますか？")) {
+  // サレンダー（降参）処理 — アクセシブルな確認ダイアログを使用
+  const handleSurrender = async () => {
+    const accepted = await confirm({
+      title: 'バトルから降参しますか？',
+      message: '降参するとこの対戦は敗北として記録されます。',
+      confirmLabel: '降参する',
+      cancelLabel: '続ける',
+      destructive: true,
+    });
+    if (accepted) {
       setGameState((prev: any) => {
         if (!prev || prev.battleResult) return prev;
-        
-        // 自分の敗北（LOSE）として状態を更新
         const finalState = { ...prev, battleResult: 'LOSE' };
-        
-        // オンライン対戦ならDBに即同期（相手画面では反転してWINになる）
         if (gameMode === 'online') {
           syncDB(finalState);
         }

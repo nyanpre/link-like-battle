@@ -1,37 +1,72 @@
 // frontend/src/utils/youtube.ts
+import { isValidYouTubeVideoId, sanitizeText } from './security';
+
 export interface YouTubeVideo {
   videoId: string;
   title: string;
+  artist?: string;
 }
+
+const MAX_PLAYLIST_PAGES = 10;
+const FETCH_TIMEOUT_MS = 10000;
 
 export const fetchPlaylistVideos = async (playlistId: string): Promise<YouTubeVideo[]> => {
   const apiKey = import.meta.env.VITE_YOUTUBE_API_KEY;
-  if (!apiKey) {
-    console.error("YouTube API Keyが設定されていません");
+  if (!apiKey || !playlistId) {
     return [];
   }
 
-  let allVideos: YouTubeVideo[] = [];
+  const allVideos: YouTubeVideo[] = [];
   let nextPageToken = '';
+  let pageCount = 0;
 
   try {
-    // nextPageToken がある限り、最大50件ずつ繰り返し取得して結合する
     do {
-      const url = `https://www.googleapis.com/youtube/v3/playlistItems?part=snippet&playlistId=${playlistId}&key=${apiKey}&maxResults=50${nextPageToken ? `&pageToken=${nextPageToken}` : ''}`;
-      
-      const response = await fetch(url);
-      if (!response.ok) throw new Error('プレイリストの取得に失敗しました');
-      
-      const data = await response.json();
-      const videos = data.items.map((item: any) => ({
-        videoId: item.snippet.resourceId.videoId,
-        title: item.snippet.title,
-      }));
-      
-      allVideos = [...allVideos, ...videos];
-      nextPageToken = data.nextPageToken; // 次のページがあればトークンが入る
-      
-    } while (nextPageToken);
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+
+      try {
+        const params = new URLSearchParams({
+          part: 'snippet',
+          playlistId,
+          key: apiKey,
+          maxResults: '50',
+        });
+        if (nextPageToken) {
+          params.set('pageToken', nextPageToken);
+        }
+
+        const response = await fetch(
+          `https://www.googleapis.com/youtube/v3/playlistItems?${params.toString()}`,
+          { signal: controller.signal }
+        );
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+
+        const data = await response.json();
+        const items = Array.isArray(data?.items) ? data.items : [];
+
+        for (const item of items) {
+          const videoId = item?.snippet?.resourceId?.videoId;
+          const rawTitle = item?.snippet?.title;
+          if (
+            !isValidYouTubeVideoId(videoId) ||
+            rawTitle === 'Private video' ||
+            rawTitle === 'Deleted video'
+          ) {
+            continue;
+          }
+          allVideos.push({
+            videoId,
+            title: sanitizeText(rawTitle, 120, 'Untitled'),
+          });
+        }
+
+        nextPageToken = typeof data?.nextPageToken === 'string' ? data.nextPageToken : '';
+        pageCount += 1;
+      } finally {
+        clearTimeout(timeoutId);
+      }
+    } while (nextPageToken && pageCount < MAX_PLAYLIST_PAGES);
 
     return allVideos;
   } catch (error) {

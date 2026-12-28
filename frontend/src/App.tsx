@@ -1,29 +1,47 @@
 // src/App.tsx
-import { useState, useEffect, useRef } from 'react';
-import { createInitialState, getAvailableCards, buildDeckFromList, STARTER_DECKS, generateCPUDeck, createOnlineInitialState } from './utils/gameLogic';
-import cardData from './data.json';
-import './index.css';
-
-// ★ Firebase関連のインポートを1つに綺麗にまとめました
-import { createRoom, watchRoomsList, joinRoom, startGameInDB, watchRoom, watchAuthState } from './utils/firebase';
-
-import { GameState, CardData } from './types';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { User } from 'firebase/auth';
+import {
+  createInitialState,
+  getAvailableCards,
+  buildDeckFromList,
+  STARTER_DECKS,
+  generateCPUDeck,
+  createOnlineInitialState,
+} from './utils/gameLogic';
+import {
+  createRoom,
+  watchRoomsList,
+  joinRoom,
+  startGameInDB,
+  watchRoom,
+  watchAuthState,
+  deleteRoom,
+  type RoomData,
+} from './utils/firebase';
+import { CARD_BY_NAME, parseStoredBattleSession, sanitizeText } from './utils/security';
+import type { CardData, GameMode, GameState, ScreenName } from './types';
 import { Home } from './components/screens/Home';
-import { DeckBuilder } from './components/screens/DeckBuilder';
-import { Lobby } from './components/screens/Lobby';
-import { WaitingRoom } from './components/screens/WaitingRoom';
-import { Battle } from './components/screens/Battle';
-
-// ★ ログイン画面のインポート
 import { Auth } from './components/screens/Auth';
-
-// ==========================================
-// ★ 追加：BGM関連のインポート
-// ==========================================
 import { BGMProvider } from './context/BGMContext';
 import { BGMController } from './components/ui/BGMController';
+import { useFeedback } from './context/FeedbackContext';
 
-// Firebaseの罠（空の配列を勝手に消す仕様）対策：データを安全な形に修復する関数
+// Lazy-load heavy feature screens to keep initial bundle small
+const DeckBuilder = lazy(() =>
+  import('./components/screens/DeckBuilder').then((m) => ({ default: m.DeckBuilder }))
+);
+const Lobby = lazy(() =>
+  import('./components/screens/Lobby').then((m) => ({ default: m.Lobby }))
+);
+const WaitingRoom = lazy(() =>
+  import('./components/screens/WaitingRoom').then((m) => ({ default: m.WaitingRoom }))
+);
+const Battle = lazy(() =>
+  import('./components/screens/Battle').then((m) => ({ default: m.Battle }))
+);
+
+// Firebase RTDB strips empty arrays; restore safe structure defensively
 const sanitizeGameState = (state: any): GameState => {
   if (!state) return state;
   return {
@@ -40,7 +58,7 @@ const sanitizeGameState = (state: any): GameState => {
         turnCardsPlayed: state.player?.buffs?.turnCardsPlayed || [],
         turnCardsPlayedDetails: state.player?.buffs?.turnCardsPlayedDetails || [],
         queuedEndTurnEffects: state.player?.buffs?.queuedEndTurnEffects || [],
-      }
+      },
     },
     enemy: {
       ...state.enemy,
@@ -52,65 +70,63 @@ const sanitizeGameState = (state: any): GameState => {
         turnCardsPlayed: state.enemy?.buffs?.turnCardsPlayed || [],
         turnCardsPlayedDetails: state.enemy?.buffs?.turnCardsPlayedDetails || [],
         queuedEndTurnEffects: state.enemy?.buffs?.queuedEndTurnEffects || [],
-      }
-    }
+      },
+    },
   };
 };
 
+const ScreenFallback = ({ label = 'Loading...' }: { label?: string }) => (
+  <div className="app-loading-screen" role="status" aria-live="polite">
+    <div className="app-spinner" aria-hidden="true" />
+    <span className="app-loading-label">{label}</span>
+  </div>
+);
+
 function App() {
-  // ==========================================
-  // ★ 追加：認証（ログイン）用のステート
-  // ==========================================
-  const [user, setUser] = useState<any>(null);
+  const { showToast } = useFeedback();
+
+  const [user, setUser] = useState<User | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
 
-  const [screen, setScreen] = useState<string>('home');
+  const [screen, setScreen] = useState<ScreenName>('home');
   const [playerName, setPlayerName] = useState<string>('');
-  const [gameMode, setGameMode] = useState<'cpu' | 'online' | null>(null);
+  const [gameMode, setGameMode] = useState<GameMode>(null);
 
   const [selectedUnit, setSelectedUnit] = useState<string | null>(null);
   const [deckList, setDeckList] = useState<Record<string, number>>({});
   const [gameState, setGameState] = useState<GameState | null>(null);
   const [selectedCard, setSelectedCard] = useState<CardData | null>(null);
-  
+
   const [roomId, setRoomId] = useState<string>('');
   const [isHost, setIsHost] = useState<boolean>(false);
-  const [roomsList, setRoomsList] = useState<any[]>([]);
-  const [roomData, setRoomData] = useState<any>(null);
+  const [roomsList, setRoomsList] = useState<RoomData[]>([]);
+  const [roomData, setRoomData] = useState<RoomData | null>(null);
 
-  const unsubscribeRoomRef = useRef<any>(null);
+  const unsubscribeRoomRef = useRef<(() => void) | null>(null);
 
-  // ==========================================
-  // ★ 追加：起動時にログイン状態をチェックする
-  // ==========================================
   useEffect(() => {
     const unsubscribe = watchAuthState((currentUser) => {
       setUser(currentUser);
-      setAuthLoading(false); // チェック完了
+      setAuthLoading(false);
     });
     return () => unsubscribe();
   }, []);
 
-  // リコネクト機能：起動時にセッションが残っていれば自動復帰する
+  // Safely restore active online session if valid
   useEffect(() => {
-    const sessionStr = localStorage.getItem('battleSession');
-    if (sessionStr) {
-      try {
-        const session = JSON.parse(sessionStr);
-        if (session.roomId) {
-          setRoomId(session.roomId);
-          setIsHost(session.isHost);
-          if (session.playerName) setPlayerName(session.playerName);
-          if (session.gameMode) setGameMode(session.gameMode);
-          setScreen('waitingRoom'); 
-        }
-      } catch (e) {
-        console.error('Session parse error:', e);
-      }
+    const session = parseStoredBattleSession(localStorage.getItem('battleSession'));
+    if (session) {
+      setRoomId(session.roomId);
+      setIsHost(session.isHost);
+      if (session.playerName) setPlayerName(session.playerName);
+      setGameMode('online');
+      setScreen('waitingRoom');
+    } else if (localStorage.getItem('battleSession')) {
+      localStorage.removeItem('battleSession');
     }
   }, []);
 
-  // リコネクト機能：ホーム画面に戻った時は完全にセッションを初期化する
+  // Clean up online session when returning to home
   useEffect(() => {
     if (screen === 'home') {
       localStorage.removeItem('battleSession');
@@ -124,21 +140,21 @@ function App() {
     }
   }, [screen]);
 
-  // 通信対戦のロビールーム監視
+  // Watch open lobby rooms
   useEffect(() => {
     if (screen === 'lobby') {
-      const unsub = watchRoomsList((rooms: any) => setRoomsList(rooms));
+      const unsub = watchRoomsList((rooms) => setRoomsList(rooms));
       return () => unsub();
     }
   }, [screen]);
 
-  // 通信対戦のゲーム状態監視
+  // Watch active room in waitingRoom / battle
   useEffect(() => {
     if (!roomId || (screen !== 'waitingRoom' && screen !== 'battle')) return;
-    
-    unsubscribeRoomRef.current = watchRoom(roomId, (data: any) => {
+
+    unsubscribeRoomRef.current = watchRoom(roomId, (data) => {
       if (!data) {
-        alert("対戦ルームが既に終了または解散されています。");
+        showToast('対戦ルームが終了または解散されました。', 'info');
         setScreen('home');
         return;
       }
@@ -147,182 +163,255 @@ function App() {
       if (data.status === 'playing' && data.gameState) {
         const safeState = sanitizeGameState(data.gameState);
         setGameState(safeState);
-        
         if (screen !== 'battle') setScreen('battle');
       }
     });
 
     return () => {
-      if (unsubscribeRoomRef.current) unsubscribeRoomRef.current();
+      if (unsubscribeRoomRef.current) {
+        unsubscribeRoomRef.current();
+        unsubscribeRoomRef.current = null;
+      }
     };
-  }, [roomId, screen]);
+  }, [roomId, screen, showToast]);
 
-  // デッキ構築用ロジック
-  const availableCards = selectedUnit ? getAvailableCards(selectedUnit) : [];
-  const deckTotal = Object.values(deckList).reduce((s: number, n: number) => s + n, 0);
+  const availableCards = useMemo(
+    () => (selectedUnit ? getAvailableCards(selectedUnit) : []),
+    [selectedUnit]
+  );
 
-  const addCardToDeck = (cardName: string) => {
-    if (deckTotal >= 30) return;
-    const current: number = deckList[cardName] || 0;
-    if (current >= 3) return;
-    if (cardName === 'On your mark(102期Ver.)' && current >= 2) {
-      alert('「On your mark(102期Ver.)」はデッキに2枚までしか入れられません。');
-      return;
-    }
-    setDeckList(prev => ({ ...prev, [cardName]: current + 1 }));
-  };
+  const deckTotal = useMemo(
+    () => Object.values(deckList).reduce((sum, count) => sum + count, 0),
+    [deckList]
+  );
 
-  const removeCardFromDeck = (cardName: string) => {
-    const current: number = deckList[cardName] || 0;
-    if (current <= 0) return;
-    setDeckList(prev => {
+  const { manaCurve, maxManaCount } = useMemo(() => {
+    const curve = [0, 0, 0, 0, 0, 0, 0, 0];
+    Object.entries(deckList).forEach(([name, count]) => {
+      const card = CARD_BY_NAME.get(name);
+      const cost = Math.min(Math.max(0, Number(card?.コスト) || 0), 7);
+      curve[cost] += count;
+    });
+    return { manaCurve: curve, maxManaCount: Math.max(1, ...curve) };
+  }, [deckList]);
+
+  const addCardToDeck = useCallback(
+    (cardName: string) => {
+      if (deckTotal >= 30) return;
+      const current = deckList[cardName] || 0;
+      if (current >= 3) return;
+      if (cardName === 'On your mark(102期Ver.)' && current >= 2) {
+        showToast('「On your mark(102期Ver.)」はデッキに2枚までしか入れられません。', 'info');
+        return;
+      }
+      setDeckList((prev) => ({ ...prev, [cardName]: (prev[cardName] || 0) + 1 }));
+    },
+    [deckList, deckTotal, showToast]
+  );
+
+  const removeCardFromDeck = useCallback((cardName: string) => {
+    setDeckList((prev) => {
+      const current = prev[cardName] || 0;
+      if (current <= 0) return prev;
       const next = { ...prev };
-      next[cardName] = current - 1;
-      if (next[cardName] <= 0) delete next[cardName];
+      if (current <= 1) delete next[cardName];
+      else next[cardName] = current - 1;
       return next;
     });
-  };
+  }, []);
 
-  const loadStarterDeck = () => {
+  const loadStarterDeck = useCallback(() => {
     if (!selectedUnit) return;
-    const starter = (STARTER_DECKS as any)[selectedUnit];
+    const starter = STARTER_DECKS[selectedUnit];
+    if (!starter) return;
     const counts: Record<string, number> = {};
-    starter.forEach((name: string) => { counts[name] = (counts[name] || 0) + 1; });
+    starter.forEach((name) => {
+      counts[name] = (counts[name] || 0) + 1;
+    });
     setDeckList(counts);
-  };
+    showToast(`${selectedUnit}のスターターデッキを読み込みました。`, 'success');
+  }, [selectedUnit, showToast]);
 
-  const handleDeckComplete = () => {
+  const expandDeckCardNames = useCallback(() => {
+    const names: string[] = [];
+    Object.entries(deckList).forEach(([name, count]) => {
+      for (let i = 0; i < count; i++) names.push(name);
+    });
+    return names;
+  }, [deckList]);
+
+  const handleDeckComplete = useCallback(() => {
     if (gameMode === 'cpu') {
-      const playerCardNames: string[] = [];
-      Object.entries(deckList).forEach(([name, count]) => {
-        for (let i = 0; i < count; i++) playerCardNames.push(name);
-      });
-      const playerDeck = buildDeckFromList(playerCardNames);
+      const playerDeck = buildDeckFromList(expandDeckCardNames());
       const enemyDeck = generateCPUDeck();
-      
-      const state = createInitialState({ deck: playerDeck, unit: selectedUnit || 'スリーズブーケ' }, enemyDeck);
-      state.player.name = playerName || 'YOU';
+
+      const state = createInitialState(
+        { deck: playerDeck, unit: selectedUnit || 'スリーズブーケ' },
+        enemyDeck
+      );
+      state.player.name = sanitizeText(playerName, 6, 'YOU');
       state.enemy.name = '寮母さん';
-      
+
       setGameState(state);
       setScreen('battle');
     } else {
       setScreen('lobby');
     }
-  };
+  }, [expandDeckCardNames, gameMode, playerName, selectedUnit]);
 
-  // Firebase通信対戦用のルーム作成・参加ロジック
-  const handleCreateRoom = async () => {
+  const handleCreateRoom = useCallback(async () => {
     try {
-      const playerCardNames: string[] = [];
-      Object.entries(deckList).forEach(([name, count]) => {
-        for (let i = 0; i < count; i++) playerCardNames.push(name);
-      });
-      const playerDeck = buildDeckFromList(playerCardNames);
-      const newRoomId = await createRoom({ deck: playerDeck, unit: selectedUnit || '' }, playerName);
+      const playerDeck = buildDeckFromList(expandDeckCardNames());
+      const safeName = sanitizeText(playerName, 6, '');
+      const newRoomId = await createRoom(
+        { deck: playerDeck, unit: selectedUnit || '' },
+        safeName
+      );
       setRoomId(newRoomId);
-
       setIsHost(true);
       setScreen('waitingRoom');
-      localStorage.setItem('battleSession', JSON.stringify({ roomId: newRoomId, isHost: true, playerName, gameMode: 'online' }));
+      localStorage.setItem(
+        'battleSession',
+        JSON.stringify({ roomId: newRoomId, isHost: true, playerName: safeName, gameMode: 'online' })
+      );
+      showToast(`ルーム ${newRoomId} を作成しました。`, 'success');
     } catch (error: any) {
-      console.error("部屋作成エラーの詳細:", error);
-      alert("部屋の作成に失敗しました:\n" + error.message);
+      console.error('部屋作成エラー:', error);
+      showToast(`部屋の作成に失敗しました: ${error?.message || '通信エラー'}`, 'error');
     }
-  };
+  }, [expandDeckCardNames, playerName, selectedUnit, showToast]);
 
-  const handleJoinRoom = async (id: string) => {
+  const handleJoinRoom = useCallback(
+    async (id: string) => {
+      try {
+        const playerDeck = buildDeckFromList(expandDeckCardNames());
+        const safeName = sanitizeText(playerName, 6, '');
+        await joinRoom(id, { deck: playerDeck, unit: selectedUnit || '' }, safeName);
+        setRoomId(id);
+        setIsHost(false);
+        setScreen('waitingRoom');
+        localStorage.setItem(
+          'battleSession',
+          JSON.stringify({ roomId: id, isHost: false, playerName: safeName, gameMode: 'online' })
+        );
+      } catch (error: any) {
+        showToast(error?.message || 'ルームに参加できませんでした。', 'error');
+      }
+    },
+    [expandDeckCardNames, playerName, selectedUnit, showToast]
+  );
+
+  const handleLeaveWaitingRoom = useCallback(async () => {
     try {
-      const playerCardNames: string[] = [];
-      Object.entries(deckList).forEach(([name, count]) => {
-        for (let i = 0; i < count; i++) playerCardNames.push(name);
-      });
-      const playerDeck = buildDeckFromList(playerCardNames);
-      
-      await joinRoom(id, { deck: playerDeck, unit: selectedUnit || '' }, playerName);
-      setRoomId(id);
-      setIsHost(false);
-      setScreen('waitingRoom');
-      localStorage.setItem('battleSession', JSON.stringify({ roomId: id, isHost: false, playerName, gameMode: 'online' }));
-    } catch (error: any) {
-      alert(error.message);
+      if (isHost && roomId) {
+        await deleteRoom(roomId);
+      }
+    } catch (error) {
+      console.error('ルーム解散エラー:', error);
+    } finally {
+      localStorage.removeItem('battleSession');
+      setRoomId('');
+      setRoomData(null);
+      setScreen('lobby');
     }
-  };
+  }, [isHost, roomId]);
 
-  const handleHostStartGame = async () => {
+  const handleHostStartGame = useCallback(async () => {
     if (!roomData || !roomData.clientDeck) return;
-    const initialState = createOnlineInitialState(roomData.hostDeck, roomData.clientDeck);
-    initialState.player.name = roomData.hostName || 'YOU';
-    initialState.enemy.name = roomData.clientName || '相手';
-    await startGameInDB(roomId, initialState);
-  };
+    try {
+      const initialState = createOnlineInitialState(roomData.hostDeck, roomData.clientDeck);
+      initialState.player.name = roomData.hostName || 'YOU';
+      initialState.enemy.name = roomData.clientName || '相手';
+      await startGameInDB(roomId, initialState);
+    } catch (error: any) {
+      showToast(error?.message || 'バトル開始に失敗しました。', 'error');
+    }
+  }, [roomData, roomId, showToast]);
 
-  // マナカーブの計算
-  const manaCurve = [0, 0, 0, 0, 0, 0, 0, 0];
-  Object.entries(deckList).forEach(([name, count]) => {
-    const card = cardData.find(c => c.曲名 === name);
-    const cost = Math.min(Number(card?.コスト) || 0, 7);
-    manaCurve[cost] += count;
-  });
-  const maxManaCount = Math.max(1, ...manaCurve);
-
-  // ==========================================
-  // ===== 画面の出し分け =====
-  // ==========================================
-  
   const renderContent = () => {
-    // 1. Firebaseにログイン状態を確認している間のローディング画面
     if (authLoading) {
-      return <div style={{ height: '100%', width: '100%', backgroundColor: '#111827', display: 'flex', justifyContent: 'center', alignItems: 'center', color: 'white' }}>Loading...</div>;
+      return <ScreenFallback label="認証状態を確認中..." />;
     }
 
-    // 2. ログインしていない場合は必ずログイン画面を表示
     if (!user) {
       return <Auth />;
     }
 
-    // 3. ログイン済みなら各画面を表示
     if (screen === 'home') {
-      return <Home playerName={playerName} setPlayerName={setPlayerName} setGameMode={setGameMode as any} setScreen={setScreen as any} user={user} />;
-    }
-
-    if (screen === 'lobby') {
-      return <Lobby roomsList={roomsList} handleCreateRoom={handleCreateRoom} handleJoinRoom={handleJoinRoom} setScreen={setScreen} />;
-    }
-
-    if (screen === 'waitingRoom') {
-      return <WaitingRoom isHost={isHost} playerName={playerName} roomData={roomData} roomId={roomId} handleHostStartGame={handleHostStartGame} />;
-    }
-
-    if (screen === 'deckBuilder') {
       return (
-        <DeckBuilder
-          gameMode={gameMode} setScreen={setScreen} deckTotal={deckTotal} selectedUnit={selectedUnit} setSelectedUnit={setSelectedUnit}
-          manaCurve={manaCurve} maxManaCount={maxManaCount} handleDeckComplete={handleDeckComplete} loadStarterDeck={loadStarterDeck}
-          deckList={deckList} setDeckList={setDeckList} availableCards={availableCards} selectedCard={selectedCard} setSelectedCard={setSelectedCard}
-          removeCardFromDeck={removeCardFromDeck} addCardToDeck={addCardToDeck}
+        <Home
+          playerName={playerName}
+          setPlayerName={setPlayerName}
+          setGameMode={setGameMode}
+          setScreen={setScreen}
           user={user}
         />
       );
     }
 
-    if (screen === 'battle' && gameState) {
-      return (
-        <Battle
-          gameState={gameState} setGameState={setGameState} gameMode={gameMode} roomId={roomId} isHost={isHost}
-          setScreen={setScreen} selectedCard={selectedCard} setSelectedCard={setSelectedCard}
-        />
-      );
-    }
+    return (
+      <Suspense fallback={<ScreenFallback label="画面を読み込み中..." />}>
+        {screen === 'lobby' && (
+          <Lobby
+            roomsList={roomsList}
+            handleCreateRoom={handleCreateRoom}
+            handleJoinRoom={handleJoinRoom}
+            setScreen={setScreen}
+          />
+        )}
 
-    return null;
+        {screen === 'waitingRoom' && (
+          <WaitingRoom
+            isHost={isHost}
+            playerName={playerName}
+            roomData={roomData}
+            roomId={roomId}
+            handleHostStartGame={handleHostStartGame}
+            onLeaveRoom={handleLeaveWaitingRoom}
+          />
+        )}
+
+        {screen === 'deckBuilder' && (
+          <DeckBuilder
+            gameMode={gameMode}
+            setScreen={setScreen}
+            deckTotal={deckTotal}
+            selectedUnit={selectedUnit}
+            setSelectedUnit={setSelectedUnit}
+            manaCurve={manaCurve}
+            maxManaCount={maxManaCount}
+            handleDeckComplete={handleDeckComplete}
+            loadStarterDeck={loadStarterDeck}
+            deckList={deckList}
+            setDeckList={setDeckList}
+            availableCards={availableCards}
+            selectedCard={selectedCard}
+            setSelectedCard={setSelectedCard}
+            removeCardFromDeck={removeCardFromDeck}
+            addCardToDeck={addCardToDeck}
+            user={user}
+          />
+        )}
+
+        {screen === 'battle' && gameState && (
+          <Battle
+            gameState={gameState}
+            setGameState={setGameState}
+            gameMode={gameMode}
+            roomId={roomId}
+            isHost={isHost}
+            setScreen={setScreen}
+            selectedCard={selectedCard}
+            setSelectedCard={setSelectedCard}
+          />
+        )}
+      </Suspense>
+    );
   };
 
   return (
-    // ★ 変更ポイント：全体のラッパーの内側に BGMProvider と BGMController を配置
-    // ログイン画面の時（!user）やローディング時はコントローラーを表示しないよう制御します
     <div className="app-wrapper">
-      {(!authLoading && user) ? (
+      {!authLoading && user ? (
         <BGMProvider>
           <BGMController />
           {renderContent()}

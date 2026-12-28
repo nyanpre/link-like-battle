@@ -1,17 +1,34 @@
 // src/components/screens/DeckBuilder.tsx
-import React, { useState } from 'react';
-import { Shield, Plus, Minus, Zap, HeartPulse, Swords, Smartphone } from 'lucide-react';
-import cardDataRaw from '../../data.json';
-import { getCardBackground } from '../ui/Card';
-import { CardData } from '../../types';
+import React, { useEffect, useMemo, useState } from 'react';
+import type { User } from 'firebase/auth';
+import {
+  ArrowLeft,
+  HeartPulse,
+  Minus,
+  Moon,
+  Play,
+  Plus,
+  Search,
+  Shield,
+  Smartphone,
+  Sparkles,
+  Sun,
+  Swords,
+  Trash2,
+  X,
+  Zap,
+} from 'lucide-react';
+import { getUnitThemeClass } from '../ui/Card';
 import { DeckManager } from './DeckManager';
-
-// JSONデータをCardData型として扱う
-const cardData = cardDataRaw as unknown as CardData[];
+import { NumberTicker } from '../ui/NumberTicker';
+import { useFeedback } from '../../context/FeedbackContext';
+import { useTheme } from '../../context/ThemeContext';
+import { CARD_BY_NAME } from '../../utils/security';
+import type { CardData, GameMode, ScreenName } from '../../types';
 
 interface DeckBuilderProps {
-  gameMode: string | null;
-  setScreen: (screen: string) => void;
+  gameMode: GameMode;
+  setScreen: (screen: ScreenName) => void;
   deckTotal: number;
   selectedUnit: string | null;
   setSelectedUnit: React.Dispatch<React.SetStateAction<string | null>>;
@@ -26,224 +43,585 @@ interface DeckBuilderProps {
   setSelectedCard: (card: CardData | null) => void;
   removeCardFromDeck: (name: string) => void;
   addCardToDeck: (name: string) => void;
-  user: any;
+  user: User;
 }
 
+const UNITS = [
+  {
+    name: 'スリーズブーケ',
+    theme: 'unit-cerise',
+    desc: '手札コントロール・回復・シールドを活かした安定戦術が得意。',
+  },
+  {
+    name: 'DOLLCHESTRA',
+    theme: 'unit-doll',
+    desc: '自傷トリガーと高火力コンボで一気に勝負を決める戦術が得意。',
+  },
+  {
+    name: 'みらくらぱーく！',
+    theme: 'unit-mira',
+    desc: 'ボルテージ加速と連続ダメージでテンポを握る攻撃的な戦術が得意。',
+  },
+] as const;
+
+const COST_FILTERS = ['all', '0', '1', '2', '3', '4', '5', '6+'] as const;
+
 export const DeckBuilder: React.FC<DeckBuilderProps> = ({
-  gameMode, setScreen, deckTotal, selectedUnit, setSelectedUnit,
-  manaCurve, maxManaCount, handleDeckComplete, loadStarterDeck,
-  deckList, setDeckList, availableCards, selectedCard, setSelectedCard,
-  removeCardFromDeck, addCardToDeck,
-  user
+  gameMode,
+  setScreen,
+  deckTotal,
+  selectedUnit,
+  setSelectedUnit,
+  manaCurve,
+  maxManaCount,
+  handleDeckComplete,
+  loadStarterDeck,
+  deckList,
+  setDeckList,
+  availableCards,
+  selectedCard,
+  setSelectedCard,
+  removeCardFromDeck,
+  addCardToDeck,
+  user,
 }) => {
+  const { confirm } = useFeedback();
+  const { theme, toggleTheme } = useTheme();
   const [currentDeckName, setCurrentDeckName] = useState('新規デッキ');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [costFilter, setCostFilter] = useState<(typeof COST_FILTERS)[number]>('all');
+
+  useEffect(() => {
+    if (!selectedCard) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setSelectedCard(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [selectedCard, setSelectedCard]);
+
+  const handleSelectUnit = async (unitName: string) => {
+    if (selectedUnit === unitName) return;
+    if (deckTotal > 0) {
+      const accepted = await confirm({
+        title: '基本ユニットを変更しますか？',
+        message: '基本ユニットを変更すると、現在編成中のデッキはリセットされます。',
+        confirmLabel: '変更してリセット',
+        destructive: true,
+      });
+      if (!accepted) return;
+    }
+    setSelectedUnit(unitName);
+    setDeckList({});
+    setSearchQuery('');
+    setCostFilter('all');
+  };
+
+  const handleClearDeck = async () => {
+    if (deckTotal === 0) return;
+    const accepted = await confirm({
+      title: 'デッキをクリアしますか？',
+      message: '現在編成中のカードをすべて外します。',
+      confirmLabel: 'クリアする',
+      destructive: true,
+    });
+    if (accepted) setDeckList({});
+  };
+
+  const filteredPool = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return availableCards.filter((card) => {
+      if (costFilter !== 'all') {
+        const c = Number(card.コスト) || 0;
+        if (costFilter === '6+') {
+          if (c < 6) return false;
+        } else if (c !== Number(costFilter)) {
+          return false;
+        }
+      }
+      if (!q) return true;
+      return (
+        card.曲名.toLowerCase().includes(q) ||
+        card.歌唱.toLowerCase().includes(q) ||
+        card.センター.toLowerCase().includes(q) ||
+        (card.効果1 || '').toLowerCase().includes(q) ||
+        (card.効果2 || '').toLowerCase().includes(q)
+      );
+    });
+  }, [availableCards, costFilter, searchQuery]);
+
+  const sortedDeckEntries = useMemo(() => {
+    return Object.entries(deckList).sort(([nameA], [nameB]) => {
+      const cardA = CARD_BY_NAME.get(nameA);
+      const cardB = CARD_BY_NAME.get(nameB);
+      const costDiff = (Number(cardA?.コスト) || 0) - (Number(cardB?.コスト) || 0);
+      if (costDiff !== 0) return costDiff;
+      return nameA.localeCompare(nameB, 'ja');
+    });
+  }, [deckList]);
+
+  const isDeckReady = deckTotal === 30;
+  const selectedCardCount = selectedCard ? deckList[selectedCard.曲名] || 0 : 0;
+  const selectedCardLimit = selectedCard?.曲名 === 'On your mark(102期Ver.)' ? 2 : 3;
 
   return (
     <>
-      <div className="orientation-warning">
-        <Smartphone size={64} />
-        <h2 style={{marginTop:'1rem'}}>画面を横向きにしてください</h2>
-        <p>このゲームは横画面専用です</p>
+      <div className="orientation-warning" role="alert">
+        <Smartphone size={56} className="orientation-warning-icon" aria-hidden="true" />
+        <h2>画面を横向きにしてください</h2>
+        <p>デッキ作成とバトルは横画面専用です</p>
       </div>
 
-      {/* ★ 変更：インラインスタイルを外し、すべてCSS（index.css）の設定に任せる */}
       <div className="deck-builder-screen">
-        
-        {/* =========================================
-            ヘッダー領域（スクロールせず固定される部分）
-        ========================================= */}
-        <div style={{ flexShrink: 0, background: '#fff', borderBottom: '1px solid #eee', paddingBottom: '4px', zIndex: 10 }}>
-          <div style={{ padding: '0.2rem 1rem', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.8rem' }}>
-              <button className="back-btn" onClick={() => setScreen('home')} style={{ padding: '0.1rem 0.4rem' }}>← ホーム</button>
-              <h1 className="deck-builder-title" style={{ fontSize: '0.9rem', margin: 0 }}>デッキ作成</h1>
-            </div>
+        {/* Sticky Compact Header */}
+        <header className="deck-header">
+          <div className="deck-header-row">
+            <div className="deck-header-left">
+              <button
+                type="button"
+                className="btn btn-outline btn-sm"
+                onClick={() => setScreen('home')}
+              >
+                <ArrowLeft size={15} aria-hidden="true" />
+                <span>ホーム</span>
+              </button>
+              <h1 className="deck-builder-title">デッキ作成</h1>
 
-            <div style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.3rem', background: '#f1f5f9', padding: '0.2rem 0.5rem', borderRadius: '4px', border: '1px solid #cbd5e1' }}>
-                <span style={{ fontSize: '0.65rem', color: '#64748b', fontWeight: 'bold' }}>デッキ名:</span>
-                <input 
-                  value={currentDeckName} 
-                  onChange={e => setCurrentDeckName(e.target.value)} 
-                  maxLength={15}
-                  style={{ border: 'none', background: 'transparent', fontSize: '0.8rem', fontWeight: 'bold', width: '120px', padding: 0, outline: 'none', color: '#333' }} 
-                />
-              </div>
-              <div className="deck-counter" style={{ padding: '0.1rem 0.6rem', fontSize: '0.8rem' }}>{deckTotal} / 30</div>
-            </div>
-          </div>
-
-          <div className="unit-select-area" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0.2rem 1rem', gap: '0.5rem' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.2rem', flexShrink: 0 }}>
-              <span className="unit-label" style={{ fontSize: '0.75rem' }}>基本ユニット:</span>
-              {['スリーズブーケ', 'DOLLCHESTRA', 'みらくらぱーく！'].map(unit => (
-                <button
-                  key={unit}
-                  className={`unit-btn ${selectedUnit === unit ? 'active' : ''}`}
-                  style={{ background: unit === 'スリーズブーケ' ? '#ffd6e0' : unit === 'DOLLCHESTRA' ? '#c5d8f0' : '#fff0b3', padding: '0.2rem 0.4rem', fontSize: '0.65rem' }}
-                  onClick={() => { 
-                    if (selectedUnit !== unit && deckTotal > 0) {
-                      if (!window.confirm('基本ユニットを変更するとデッキがリセットされます。よろしいですか？')) return;
-                    }
-                    setSelectedUnit(unit); 
-                    setDeckList({}); 
-                  }}
-                >
-                  {unit}
-                </button>
-              ))}
-            </div>
-
-            <div className="mana-curve-wrapper" style={{ flex: 1, maxWidth: '180px', margin: '0' }}>
-              <div className="mana-curve" style={{ height: '30px', padding: 0 }}>
-                {manaCurve.map((count, i) => (
-                  <div key={i} className="mana-bar-container" style={{ width: '12%' }}>
-                    <div className="mana-bar-bg" style={{ background: '#e2e8f0' }}>
-                      {count > 0 && <span className="mana-bar-count" style={{ fontSize: '0.5rem', bottom: '1px' }}>{count}</span>}
-                      <div className="mana-bar-fill" style={{ height: `${maxManaCount > 0 ? (count / maxManaCount) * 100 : 0}%` }}></div>
-                    </div>
-                    <span className="mana-label" style={{ fontSize: '0.45rem', marginTop: '1px' }}>{i === 7 ? '7+' : i}</span>
-                  </div>
+              <div className="unit-pills" role="group" aria-label="基本ユニット選択">
+                {UNITS.map((unit) => (
+                  <button
+                    key={unit.name}
+                    type="button"
+                    className={`unit-pill-btn ${unit.theme} ${
+                      selectedUnit === unit.name ? 'is-active' : ''
+                    }`}
+                    onClick={() => handleSelectUnit(unit.name)}
+                    aria-pressed={selectedUnit === unit.name}
+                  >
+                    {unit.name}
+                  </button>
                 ))}
               </div>
             </div>
-            
-            <div style={{ flexShrink: 0 }}>
-              <button
-                className={`battle-start-btn ${deckTotal === 30 ? 'ready' : ''}`}
-                disabled={deckTotal !== 30}
-                onClick={handleDeckComplete}
-                style={{ width: 'auto', padding: '0.3rem 0.8rem', fontSize: '0.8rem' }}
+
+            <div className="deck-header-right">
+              <div className="deck-name-field">
+                <label htmlFor="deck-name-input" className="deck-name-label">
+                  デッキ名
+                </label>
+                <input
+                  id="deck-name-input"
+                  className="deck-name-input"
+                  value={currentDeckName}
+                  onChange={(e) => setCurrentDeckName(e.target.value)}
+                  maxLength={15}
+                  placeholder="デッキ名"
+                />
+              </div>
+
+              <div
+                className={`deck-counter-badge ${isDeckReady ? 'is-complete' : ''}`}
+                aria-label={`デッキ枚数 ${deckTotal} 枚（30枚必要）`}
               >
-                {gameMode === 'cpu' ? 'バトル開始' : 'ロビーへ進む'}
+                <NumberTicker value={deckTotal} /> / 30
+              </div>
+
+              <div className="mana-curve" aria-label="コスト分布">
+                {manaCurve.map((count, i) => (
+                  <div key={i} className="mana-bar-col">
+                    <div className="mana-bar-track">
+                      <div
+                        className="mana-bar-fill"
+                        style={{
+                          height: `${maxManaCount > 0 ? (count / maxManaCount) * 100 : 0}%`,
+                        }}
+                      />
+                      {count > 0 && <span className="mana-bar-count">{count}</span>}
+                    </div>
+                    <span className="mana-bar-label">{i === 7 ? '7+' : i}</span>
+                  </div>
+                ))}
+              </div>
+
+              <button
+                type="button"
+                className="btn btn-outline btn-icon"
+                onClick={toggleTheme}
+                aria-label={theme === 'dark' ? 'ライトモードへ切替' : 'ダークモードへ切替'}
+                style={{ minWidth: '30px', minHeight: '30px', padding: '4px' }}
+              >
+                {theme === 'dark' ? (
+                  <Sun size={15} aria-hidden="true" />
+                ) : (
+                  <Moon size={15} aria-hidden="true" />
+                )}
               </button>
+
+              <div className={isDeckReady ? 'border-beam-wrap' : ''} style={{ borderRadius: 'var(--radius-2)' }}>
+                <button
+                  type="button"
+                  className={`btn btn-sm ${isDeckReady ? 'btn-primary' : 'btn-outline'}`}
+                  disabled={!isDeckReady}
+                  onClick={handleDeckComplete}
+                >
+                  <Play size={14} aria-hidden="true" />
+                  <span>{gameMode === 'cpu' ? 'バトル開始' : 'ロビーへ進む'}</span>
+                </button>
+              </div>
             </div>
           </div>
 
           {selectedUnit && (
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', padding: '0 1rem 0.2rem' }}>
-              <button className="starter-btn" onClick={loadStarterDeck} style={{ padding: '0.2rem 0.6rem', fontSize: '0.7rem' }}>
-                スターターデッキを読み込む
-              </button>
-              <button className="clear-btn" onClick={() => setDeckList({})} style={{ padding: '0.2rem 0.6rem', fontSize: '0.7rem' }}>
-                クリア
-              </button>
-              
-              <DeckManager 
-                user={user} 
-                deckList={deckList} 
-                setDeckList={setDeckList} 
-                selectedUnit={selectedUnit} 
-                setSelectedUnit={setSelectedUnit} 
-                currentDeckName={currentDeckName}
-                setCurrentDeckName={setCurrentDeckName}
-              />
-            </div>
-          )}
-        </div>
+            <div className="deck-header-row">
+              <div className="deck-filter-bar">
+                <div className="deck-search-box">
+                  <Search size={14} className="deck-search-icon" aria-hidden="true" />
+                  <input
+                    type="search"
+                    className="deck-search-input"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="曲名・効果で検索"
+                    aria-label="カード検索"
+                  />
+                </div>
 
-        {/* =========================================
-            ボディ領域（独立してスクロールする部分）
-        ========================================= */}
-        {selectedUnit && (
-            // ★ 変更：flex: 1 と overflowY: 'auto' で、この中だけがスクロールするようにする
-            <div className="deck-builder-body" style={{ flex: 1, overflowY: 'auto', paddingBottom: '20px' }}>
-              <div className="card-pool">
-                <h3 className="pool-title">カードプール</h3>
-                <div className="pool-list">
-                  {availableCards.map((card, i) => {
-                    const count = deckList[card.曲名] || 0;
-                    const canAdd = count < 3 && deckTotal < 30;
-                    return (
-                      <div key={i} className="pool-card" style={{ background: getCardBackground(card.歌唱) }} onClick={() => setSelectedCard(card)}>
-                        <div className="pool-card-info">
-                           <span className="pool-card-cost">{card.コスト}</span>
-                           <span className="pool-card-name">{card.曲名}</span>
-                        </div>
-                        <div className="pool-card-tags">
-                           <span className="pool-card-unit">{card.歌唱 === '蓮ノ空女学院スクールアイドルクラブ' ? '蓮ノ空' : card.歌唱}</span>
-                           <span className="pool-card-center">{card.センター}</span>
-                        </div>
-                        <div className="pool-card-stats">
-                           {card.パワー && <span className="stat-power"><Swords size={10}/>{card.パワー}</span>}
-                           {card.シールド && <span className="stat-shield"><Shield size={10}/>{card.シールド}</span>}
-                           {card.ヒール && <span className="stat-heal"><HeartPulse size={10}/>{card.ヒール}</span>}
-                           {card.ダメージ && <span className="stat-damage"><Zap size={10}/>{card.ダメージ}</span>}
-                        </div>
-                        <div className="pool-card-controls">
-                           <button className="pool-btn remove" onClick={(e) => { e.stopPropagation(); removeCardFromDeck(card.曲名); }} disabled={count === 0}><Minus size={14}/></button>
-                           <span className="pool-count">{count}</span>
-                           <button className="pool-btn add" onClick={(e) => { e.stopPropagation(); addCardToDeck(card.曲名); }} disabled={!canAdd}><Plus size={14}/></button>
-                        </div>
-                      </div>
-                    );
-                  })}
+                <div className="cost-filter-group" role="group" aria-label="コスト絞り込み">
+                  {COST_FILTERS.map((cf) => (
+                    <button
+                      key={cf}
+                      type="button"
+                      className={`cost-chip ${costFilter === cf ? 'is-active' : ''}`}
+                      onClick={() => setCostFilter(cf)}
+                      aria-pressed={costFilter === cf}
+                    >
+                      {cf === 'all' ? 'すべて' : cf}
+                    </button>
+                  ))}
                 </div>
               </div>
 
-              <div className="deck-preview">
-                <h3 className="pool-title">デッキ内容 ({deckTotal}/30)</h3>
-                <div className="deck-list">
-                  {Object.entries(deckList).sort((a, b) => {
-                    const ca = cardData.find(c => c.曲名 === a[0]) as CardData;
-                    const cb = cardData.find(c => c.曲名 === b[0]) as CardData;
-                    return (Number(ca?.コスト) || 0) - (Number(cb?.コスト) || 0);
-                  }).map(([name, count]) => {
-                    const card = cardData.find(c => c.曲名 === name) as CardData;
-                    return (
-                      <div key={name} className="deck-item" style={{ borderLeft: `4px solid ${card ? (getCardBackground(card.歌唱) as string) === '#d0d0d0' ? '#999' : (getCardBackground(card.歌唱) as string).replace('linear-gradient(135deg, ', '').split(',')[0] : '#999'}` }} onClick={() => setSelectedCard(card)}>
-                        <div className="deck-item-left">
-                          <span className="deck-item-cost">{card?.コスト}</span>
-                          <div className="deck-item-details">
-                            <div style={{display:'flex', alignItems:'center', gap:'4px'}}>
-                              <span className="deck-item-name">{name}</span>
-                              <span style={{fontSize:'0.6rem', color:'#666'}}>{card?.センター}</span>
-                            </div>
-                            <div className="deck-item-stats">
-                              {card?.パワー && <span className="stat-power"><Swords size={8}/>{card.パワー}</span>}
-                              {card?.シールド && <span className="stat-shield"><Shield size={8}/>{card.シールド}</span>}
-                              {card?.ヒール && <span className="stat-heal"><HeartPulse size={8}/>{card.ヒール}</span>}
-                              {card?.ダメージ && <span className="stat-damage"><Zap size={8}/>{card.ダメージ}</span>}
-                            </div>
-                          </div>
-                        </div>
-                        <div className="deck-item-right">
-                          <span className="deck-item-count">×{count}</span>
-                          <div style={{display: 'flex', gap: '4px'}}>
-                            <button className="deck-item-remove" style={{background: '#38a169'}} onClick={(e) => { e.stopPropagation(); addCardToDeck(name); }} disabled={count >= 3 || deckTotal >= 30}><Plus size={12}/></button>
-                            <button className="deck-item-remove" onClick={(e) => { e.stopPropagation(); removeCardFromDeck(name); }}><Minus size={12}/></button>
-                          </div>
-                        </div>
-                      </div>
-                    );
-                  })}
-                  {deckTotal === 0 && <div className="deck-empty">カードを追加してください</div>}
-                </div>
+              <div className="deck-header-right">
+                <button type="button" className="btn btn-accent btn-sm" onClick={loadStarterDeck}>
+                  <Sparkles size={14} aria-hidden="true" />
+                  <span>スターター読込</span>
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-outline btn-sm"
+                  onClick={handleClearDeck}
+                  disabled={deckTotal === 0}
+                >
+                  <Trash2 size={14} aria-hidden="true" />
+                  <span>クリア</span>
+                </button>
+
+                <DeckManager
+                  user={user}
+                  deckList={deckList}
+                  setDeckList={setDeckList}
+                  selectedUnit={selectedUnit}
+                  setSelectedUnit={setSelectedUnit}
+                  currentDeckName={currentDeckName}
+                  setCurrentDeckName={setCurrentDeckName}
+                />
               </div>
             </div>
           )}
-        
+        </header>
+
+        {/* Unit Selection Onboarding Empty State */}
+        {!selectedUnit ? (
+          <main className="unit-empty-stage">
+            <div className="unit-empty-heading">
+              <h2>基本ユニットを選択してください</h2>
+              <p>選んだユニットの楽曲＋全員曲から30枚のデッキを編成します</p>
+            </div>
+            <div className="unit-choice-grid">
+              {UNITS.map((unit) => (
+                <button
+                  key={unit.name}
+                  type="button"
+                  className={`unit-choice-card ${unit.theme}`}
+                  onClick={() => handleSelectUnit(unit.name)}
+                >
+                  <h3>{unit.name}</h3>
+                  <p>{unit.desc}</p>
+                </button>
+              ))}
+            </div>
+          </main>
+        ) : (
+          <div className="deck-builder-body">
+            {/* Left Pane: Card Pool */}
+            <section className="deck-pane" aria-label="カードプール">
+              <div className="deck-pane-header">
+                <h2 className="deck-pane-title">カードプール</h2>
+                <span className="deck-pane-count">
+                  {filteredPool.length} / {availableCards.length} 種類
+                </span>
+              </div>
+              <div className="pool-grid">
+                {filteredPool.map((card) => {
+                  const count = deckList[card.曲名] || 0;
+                  const limit = card.曲名 === 'On your mark(102期Ver.)' ? 2 : 3;
+                  const canAdd = count < limit && deckTotal < 30;
+                  const unitClass = getUnitThemeClass(card.歌唱);
+                  return (
+                    <div
+                      key={card.曲名}
+                      className={`pool-card ${unitClass}`}
+                      onClick={() => setSelectedCard(card)}
+                    >
+                      <div className="pool-card-top">
+                        <span className="pool-cost-pill">{card.コスト}</span>
+                        <span className="pool-card-name">{card.曲名}</span>
+                      </div>
+                      <div className="pool-card-meta">
+                        <span>
+                          {card.歌唱 === '蓮ノ空女学院スクールアイドルクラブ' ? '蓮ノ空' : card.歌唱}
+                        </span>
+                        <span>{card.センター}</span>
+                      </div>
+                      <div className="pool-card-stats">
+                        {card.パワー ? (
+                          <span className="stat-item stat-power">
+                            <Swords size={11} aria-hidden="true" />
+                            {card.パワー}
+                          </span>
+                        ) : null}
+                        {card.シールド ? (
+                          <span className="stat-item stat-shield">
+                            <Shield size={11} aria-hidden="true" />
+                            {card.シールド}
+                          </span>
+                        ) : null}
+                        {card.ヒール ? (
+                          <span className="stat-item stat-heal">
+                            <HeartPulse size={11} aria-hidden="true" />
+                            {card.ヒール}
+                          </span>
+                        ) : null}
+                        {card.ダメージ ? (
+                          <span className="stat-item stat-damage">
+                            <Zap size={11} aria-hidden="true" />
+                            {card.ダメージ}
+                          </span>
+                        ) : null}
+                      </div>
+                      <div className="pool-card-controls">
+                        <button
+                          type="button"
+                          className="qty-btn"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            removeCardFromDeck(card.曲名);
+                          }}
+                          disabled={count === 0}
+                          aria-label={`${card.曲名}を1枚外す`}
+                        >
+                          <Minus size={14} aria-hidden="true" />
+                        </button>
+                        <span className="qty-count">
+                          {count} / {limit}
+                        </span>
+                        <button
+                          type="button"
+                          className="qty-btn"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            addCardToDeck(card.曲名);
+                          }}
+                          disabled={!canAdd}
+                          aria-label={`${card.曲名}を1枚追加`}
+                        >
+                          <Plus size={14} aria-hidden="true" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+
+                {filteredPool.length === 0 && (
+                  <div className="deck-empty-msg" style={{ gridColumn: '1 / -1' }}>
+                    条件に一致するカードが見つかりませんでした。
+                  </div>
+                )}
+              </div>
+            </section>
+
+            {/* Right Pane: Current Deck List */}
+            <section className="deck-pane" aria-label="編成中のデッキ">
+              <div className="deck-pane-header">
+                <h2 className="deck-pane-title">デッキ内容</h2>
+                <span className="deck-pane-count">{deckTotal} / 30 枚</span>
+              </div>
+              <div className="deck-list-scroll">
+                {sortedDeckEntries.map(([name, count]) => {
+                  const card = CARD_BY_NAME.get(name);
+                  const unitClass = getUnitThemeClass(card?.歌唱);
+                  const limit = name === 'On your mark(102期Ver.)' ? 2 : 3;
+                  return (
+                    <div
+                      key={name}
+                      className="deck-row"
+                      onClick={() => card && setSelectedCard(card)}
+                    >
+                      <div className="deck-row-left">
+                        <span className={`deck-row-cost ${unitClass}`}>{card?.コスト}</span>
+                        <div className="deck-row-info">
+                          <div className="deck-row-title-line">
+                            <span className="deck-row-name">{name}</span>
+                            <span className="deck-row-center">{card?.センター}</span>
+                          </div>
+                          <div className="deck-row-stats">
+                            {card?.パワー ? (
+                              <span className="stat-item stat-power">
+                                <Swords size={10} aria-hidden="true" />
+                                {card.パワー}
+                              </span>
+                            ) : null}
+                            {card?.シールド ? (
+                              <span className="stat-item stat-shield">
+                                <Shield size={10} aria-hidden="true" />
+                                {card.シールド}
+                              </span>
+                            ) : null}
+                            {card?.ヒール ? (
+                              <span className="stat-item stat-heal">
+                                <HeartPulse size={10} aria-hidden="true" />
+                                {card.ヒール}
+                              </span>
+                            ) : null}
+                            {card?.ダメージ ? (
+                              <span className="stat-item stat-damage">
+                                <Zap size={10} aria-hidden="true" />
+                                {card.ダメージ}
+                              </span>
+                            ) : null}
+                          </div>
+                        </div>
+                      </div>
+                      <div className="deck-row-right">
+                        <span className="deck-row-qty">×{count}</span>
+                        <button
+                          type="button"
+                          className="btn btn-outline btn-sm"
+                          style={{ padding: '4px 6px' }}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            removeCardFromDeck(name);
+                          }}
+                          aria-label={`${name}を1枚外す`}
+                        >
+                          <Minus size={12} aria-hidden="true" />
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-success btn-sm"
+                          style={{ padding: '4px 6px' }}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            addCardToDeck(name);
+                          }}
+                          disabled={count >= limit || deckTotal >= 30}
+                          aria-label={`${name}を1枚追加`}
+                        >
+                          <Plus size={12} aria-hidden="true" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+                {deckTotal === 0 && (
+                  <div className="deck-empty-msg">
+                    左のカードプールからカードを追加するか、「スターター読込」で編成を始められます。
+                  </div>
+                )}
+              </div>
+            </section>
+          </div>
+        )}
+
+        {/* Card Detail Preview Modal with Direct Add/Remove Controls */}
         {selectedCard && (
-          <div className="card-preview-overlay" style={{ zIndex: 3000 }} onClick={() => setSelectedCard(null)}>
-            <div className="card-preview" style={{ background: getCardBackground(selectedCard.歌唱), cursor: 'default' }} onClick={e => e.stopPropagation()}>
-              <div className="card-cost" style={{top:'-12px', left:'-12px', width:'44px', height:'44px', fontSize:'1.4rem'}}>{selectedCard.コスト}</div>
-              <div className="card-title" style={{fontSize:'1.4rem'}}>{selectedCard.曲名}</div>
-              <div className="card-tags" style={{fontSize:'0.85rem'}}>
+          <div
+            className="card-preview-overlay"
+            role="dialog"
+            aria-modal="true"
+            aria-label={selectedCard.曲名}
+            onClick={() => setSelectedCard(null)}
+          >
+            <div
+              className={`card-preview ${getUnitThemeClass(selectedCard.歌唱)}`}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="card-preview-cost">{selectedCard.コスト}</div>
+              <h3 className="card-preview-title">{selectedCard.曲名}</h3>
+              <div className="card-preview-tags">
                 <span>{selectedCard.歌唱}</span>
                 <span>{selectedCard.センター}</span>
               </div>
-              <div className="card-stats" style={{fontSize:'0.95rem', padding:'8px'}}>
-                {selectedCard.パワー && <span className="stat-item stat-power"><Swords size={16}/> {selectedCard.パワー}</span>}
-                {selectedCard.シールド && <span className="stat-item stat-shield"><Shield size={16}/> {selectedCard.シールド}</span>}
-                {selectedCard.ヒール && <span className="stat-item stat-heal"><HeartPulse size={16}/> {selectedCard.ヒール}</span>}
-                {selectedCard.ダメージ && <span className="stat-item stat-damage"><Zap size={16}/> {selectedCard.ダメージ}</span>}
+              <div className="card-preview-stats">
+                {selectedCard.パワー ? (
+                  <span className="stat-item stat-power">
+                    <Swords size={16} aria-hidden="true" />
+                    {selectedCard.パワー}
+                  </span>
+                ) : null}
+                {selectedCard.シールド ? (
+                  <span className="stat-item stat-shield">
+                    <Shield size={16} aria-hidden="true" />
+                    {selectedCard.シールド}
+                  </span>
+                ) : null}
+                {selectedCard.ヒール ? (
+                  <span className="stat-item stat-heal">
+                    <HeartPulse size={16} aria-hidden="true" />
+                    {selectedCard.ヒール}
+                  </span>
+                ) : null}
+                {selectedCard.ダメージ ? (
+                  <span className="stat-item stat-damage">
+                    <Zap size={16} aria-hidden="true" />
+                    {selectedCard.ダメージ}
+                  </span>
+                ) : null}
               </div>
-              <div className="card-effect" style={{fontSize:'1.15rem', padding:'12px'}}>
-                {selectedCard.効果1 && <div style={{marginBottom:'6px'}}>{selectedCard.効果1}</div>}
-                {selectedCard.効果2 && <div>{selectedCard.効果2}</div>}
+              <div className="card-preview-effect">
+                {selectedCard.効果1 && <div className="card-effect-line">{selectedCard.効果1}</div>}
+                {selectedCard.効果2 && <div className="card-effect-line">{selectedCard.効果2}</div>}
+                {!selectedCard.効果1 && !selectedCard.効果2 && (
+                  <div className="card-effect-line">特殊効果なし</div>
+                )}
               </div>
-              <div style={{display:'flex', gap:'8px', marginTop:'10px'}}>
-                <button className="preview-close-btn" style={{ width: '100%' }} onClick={() => setSelectedCard(null)}>閉じる</button>
+              <div className="card-preview-actions">
+                <button
+                  type="button"
+                  className="btn btn-outline btn-sm"
+                  onClick={() => removeCardFromDeck(selectedCard.曲名)}
+                  disabled={selectedCardCount === 0}
+                >
+                  <Minus size={14} aria-hidden="true" />
+                  <span>外す ({selectedCardCount})</span>
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={() => addCardToDeck(selectedCard.曲名)}
+                  disabled={selectedCardCount >= selectedCardLimit || deckTotal >= 30}
+                >
+                  <Plus size={14} aria-hidden="true" />
+                  <span>追加</span>
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-outline btn-sm"
+                  onClick={() => setSelectedCard(null)}
+                  aria-label="プレビューを閉じる"
+                >
+                  <X size={14} aria-hidden="true" />
+                </button>
               </div>
             </div>
           </div>

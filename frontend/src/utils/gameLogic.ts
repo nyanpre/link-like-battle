@@ -1,15 +1,22 @@
 // src/utils/gameLogic.ts
 import cardDataRaw from '../data.json';
 import { CardData, GameState, PlayerState } from '../types';
+import { CARD_BY_NAME, generateCardInstanceId } from './security';
 
 // JSONデータを CardData 型の配列として扱うよう明示
 const cardData = cardDataRaw as unknown as CardData[];
+
+// ユニットごとの使用可能カードプールをキャッシュ（再計算を防止）
+const availableCardsCache = new Map<string, CardData[]>();
 
 // ===== カードプール管理 =====
 
 // 基本ユニット選択に基づき使用可能なカードを取得
 export function getAvailableCards(baseUnit: string): CardData[] {
-  return cardData.filter(card => {
+  const cached = availableCardsCache.get(baseUnit);
+  if (cached) return cached;
+
+  const result = cardData.filter((card) => {
     const singing = card.歌唱;
     // 蓮ノ空共通カード
     if (singing === '蓮ノ空女学院スクールアイドルクラブ') return true;
@@ -28,18 +35,31 @@ export function getAvailableCards(baseUnit: string): CardData[] {
     if (singing === '村野 さやか' && card.曲名 !== 'Runway') return true;
     return false;
   });
+
+  availableCardsCache.set(baseUnit, result);
+  return result;
 }
 
-// デッキ構築（カード名リストから）
+// 偏りのない Fisher-Yates シャッフル
+function shuffleCards<T>(items: T[]): T[] {
+  const arr = [...items];
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
+
+// デッキ構築（カード名リストから O(1) ルックアップ）
 export function buildDeckFromList(cardNames: string[]): CardData[] {
   const deck: CardData[] = [];
   for (const name of cardNames) {
-    const template = cardData.find(c => c.曲名 === name);
+    const template = CARD_BY_NAME.get(name);
     if (template) {
-      deck.push({ ...template, id: Math.random().toString(36).substring(2, 11) });
+      deck.push({ ...template, id: generateCardInstanceId() });
     }
   }
-  return deck.sort(() => Math.random() - 0.5);
+  return shuffleCards(deck);
 }
 
 // ===== スターターデッキ =====
@@ -89,7 +109,7 @@ export const STARTER_DECKS: Record<string, string[]> = {
 };
 
 // CPU用ランダムデッキ生成
-export function generateCPUDeck(): { deck: CardData[], unit: string } {
+export function generateCPUDeck(): { deck: CardData[]; unit: string } {
   const units = ['スリーズブーケ', 'DOLLCHESTRA', 'みらくらぱーく！'];
   const cpuUnit = units[Math.floor(Math.random() * units.length)];
   const starterNames = STARTER_DECKS[cpuUnit];
@@ -98,12 +118,11 @@ export function generateCPUDeck(): { deck: CardData[], unit: string } {
 
 // ===== 初期状態生成 =====
 
-// 冗長なプレイヤー初期化をまとめるヘルパー関数
 function createBasePlayerState(unit: string, deck: CardData[]): PlayerState {
   return {
-    name: '', // 後から App.tsx で「YOU」や「相手」に上書きされます
+    name: '',
     baseUnit: unit,
-    originalDeckNames: deck.map(c => c.曲名),
+    originalDeckNames: deck.map((c) => c.曲名),
     hp: 30,
     maxHp: 30,
     shield: 0,
@@ -117,49 +136,54 @@ function createBasePlayerState(unit: string, deck: CardData[]): PlayerState {
       damageImmune: false,
       nextCardCostDown: 0,
       turnCardsPlayed: [],
-      tookDamageCount: 0 // types/index.ts で必須にしたため追加
-    }
+      tookDamageCount: 0,
+    },
   };
 }
 
-// 初期状態（デッキを引数で受け取る）
-export function createInitialState(playerDeckData?: { deck: CardData[], unit: string }, enemyDeckData?: { deck: CardData[], unit: string }): GameState {
+export function createInitialState(
+  playerDeckData?: { deck: CardData[]; unit: string },
+  enemyDeckData?: { deck: CardData[]; unit: string }
+): GameState {
   const pData = playerDeckData || generateCPUDeck();
   const eData = enemyDeckData || generateCPUDeck();
-  
+
   return {
     turn: 1,
     isPlayerTurn: true,
     isCoinFlipPhase: true,
-    turnBanner: "COIN FLIP...",
+    turnBanner: 'COIN FLIP...',
     setlist: [],
     enemyPlayedCard: null,
     isAnimating: false,
-    battleResult: null, // ★追加してエラーを解消
+    battleResult: null,
     player: createBasePlayerState(pData.unit, pData.deck),
     enemy: createBasePlayerState(eData.unit, eData.deck),
     animations: {
       playerShake: false,
-      enemyShake: false
-    }
+      enemyShake: false,
+    },
   };
 }
 
-export function createOnlineInitialState(playerData: { deck: CardData[], unit: string }, enemyData: { deck: CardData[], unit: string }): GameState {
+export function createOnlineInitialState(
+  playerData: { deck: CardData[]; unit: string },
+  enemyData: { deck: CardData[]; unit: string }
+): GameState {
   return {
     turn: 1,
     isPlayerTurn: true,
     isCoinFlipPhase: true,
-    turnBanner: "COIN FLIP...",
+    turnBanner: 'COIN FLIP...',
     setlist: [],
     enemyPlayedCard: null,
     isAnimating: false,
-    battleResult: null, // ★追加してエラーを解消
+    battleResult: null,
     player: createBasePlayerState(playerData.unit, playerData.deck),
     enemy: createBasePlayerState(enemyData.unit, enemyData.deck),
     animations: {
       playerShake: false,
-      enemyShake: false
-    }
+      enemyShake: false,
+    },
   };
 }
