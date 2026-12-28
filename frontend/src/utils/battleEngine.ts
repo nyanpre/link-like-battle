@@ -15,9 +15,18 @@ export function getCalculatedCost(card: ActiveCardData, userState: PlayerState):
     cost -= cardsPlayed;
   }
 
+  // On your mark(102期Ver.) own cost reduction per 102nd center played this turn
+  if (combinedEffects.includes('センターが「乙宗 梢」「夕霧 綴理」「藤島 慈」いずれかのカードを使用する度にコストを2減らす')) {
+    const centers102 = ["乙宗 梢", "夕霧 綴理", "藤島 慈"];
+    const played102Count = (userState.buffs.turnCardsPlayedDetails || []).filter(
+      (c: any) => c.センター && centers102.some((name) => c.センター.includes(name))
+    ).length;
+    cost -= played102Count * 2;
+  }
+
   if (userState.buffs.onyourmark102Active) {
     const centers = ["乙宗 梢", "夕霧 綴理", "藤島 慈"];
-    if (centers.includes(card.センター)) {
+    if (card.センター && centers.some((name) => card.センター.includes(name))) {
       cost -= 2;
     }
   }
@@ -42,7 +51,7 @@ export function getCalculatedCost(card: ActiveCardData, userState: PlayerState):
     const unitName = unitPlayedCostMatch[1];
     const hasPlayed = userState.buffs.turnCardsPlayedDetails?.some((c: any) => c.歌唱 && c.歌唱.includes(unitName));
     if (hasPlayed) {
-        cost = parseInt(unitPlayedCostMatch[2], 10);
+      cost = parseInt(unitPlayedCostMatch[2], 10);
     }
   }
 
@@ -72,7 +81,27 @@ export function getCalculatedCost(card: ActiveCardData, userState: PlayerState):
     }
   }
 
-  return Math.max(0, cost);
+  // Minimum cost floor (e.g. Link to the FUTURE: ※2より小さくならない)
+  const minCostMatch = combinedEffects.match(/(\d+)より小さくならない/);
+  const minCost = minCostMatch ? parseInt(minCostMatch[1], 10) : 0;
+
+  return Math.max(minCost, cost);
+}
+
+/**
+ * Checks whether a card can currently be played (voltage check).
+ * Specific-draw cards remain playable even if their target is not in deck
+ * (the draw simply fizzles).
+ */
+export function canPlayCard(
+  card: ActiveCardData,
+  userState: PlayerState
+): { playable: boolean; reason?: string } {
+  const cost = getCalculatedCost(card, userState);
+  if (userState.currentVoltage < cost) {
+    return { playable: false, reason: 'ボルテージが不足しています' };
+  }
+  return { playable: true };
 }
 
 export function drawCard(userState: PlayerState): { success: boolean, deckOut?: boolean, card?: CardData, overdrawn?: boolean } {
@@ -109,6 +138,10 @@ export function applyCardEffects(state: GameState, card: ActiveCardData, isPlaye
   // ★ 自己参照バグ防止: カード発動「前」の状態を記憶しておく
   const wasKozueDrawActive = user.buffs.kozueDrawActive;
   const wasSayakaDmgActive = user.buffs.sayakaDmgActive;
+  const wasSayakaDmgValue = user.buffs.sayakaDmgValue || 1;
+  const wasMeguVoltageActive = user.buffs.meguVoltageActive;
+  const wasTookDamageThisTurn = Boolean(user.buffs.tookDamageThisTurn);
+  const wasTookDamageAmount = user.buffs.tookDamageAmount || 0;
 
   // ★ ドロー＆溢れ判定の一元管理
   const handleDraw = (count: number) => {
@@ -125,7 +158,41 @@ export function applyCardEffects(state: GameState, card: ActiveCardData, isPlaye
   const processEffects = (effectText?: string) => {
     if (!effectText) return;
 
-    const unisonMatch = effectText.match(/このターン中、(.+?)が「(.+?)」のカードを使用している場合、(.+)/);
+    // 1. 複数対象ユニゾン: 例「このターン中、センターが「乙宗 梢」「村野 さやか」いずれかのカードを使用している場合、シールドを6付与する」
+    const multiUnisonMatch = effectText.match(
+      /このターン中、(.+?)が((?:「[^」]+」)+)いずれかのカードを使用して(?:いる|いた)場合、(.+)/
+    );
+    if (multiUnisonMatch) {
+      const prop = multiUnisonMatch[1];
+      const names = [...multiUnisonMatch[2].matchAll(/「([^」]+)」/g)].map((m) => m[1]);
+      const effect = multiUnisonMatch[3];
+
+      const hasPlayed = user.buffs.turnCardsPlayedDetails?.some((c: any) => {
+        if (c.uid === card.id) return false;
+        return names.some((targetName) => {
+          if (prop.includes('センター') || prop.includes('キャラクター')) {
+            return c.センター && c.センター.includes(targetName);
+          }
+          if (prop.includes('ユニット') || prop.includes('歌唱')) {
+            return c.歌唱 && c.歌唱.includes(targetName);
+          }
+          if (prop.includes('カード名') || prop.includes('名前')) {
+            return c.曲名 && c.曲名.includes(targetName);
+          }
+          return false;
+        });
+      });
+
+      if (hasPlayed) {
+        processEffects(effect);
+      }
+      return;
+    }
+
+    // 2. 単一対象ユニゾン（属性指定あり）: 使用している場合 / 使用していた場合
+    const unisonMatch = effectText.match(
+      /このターン中、(.+?)が「(.+?)」のカードを使用して(?:いる|いた)場合、(.+)/
+    );
     if (unisonMatch) {
       const prop = unisonMatch[1];
       const targetName = unisonMatch[2];
@@ -142,10 +209,14 @@ export function applyCardEffects(state: GameState, card: ActiveCardData, isPlaye
       if (hasPlayed) {
         processEffects(effect); 
       }
+      return;
     }
     
-    const unisonMatch2 = effectText.match(/このターン中、「(.+?)」のカードを使用している場合、(.+)/);
-    if (!unisonMatch && unisonMatch2) {
+    // 3. 単一対象ユニゾン（属性指定なし）: 例「このターン中、「Legato」を使用している場合、カードを2枚引く」
+    const unisonMatch2 = effectText.match(
+      /このターン中、「(.+?)」(?:のカード)?を使用して(?:いる|いた)場合、(.+)/
+    );
+    if (unisonMatch2) {
       const targetName = unisonMatch2[1];
       const effect = unisonMatch2[2];
       
@@ -159,8 +230,19 @@ export function applyCardEffects(state: GameState, card: ActiveCardData, isPlaye
       if (hasPlayed) {
          processEffects(effect);
       }
+      return;
     }
-    
+
+    // 4. 自傷ダメージ条件ガード（カード使用「前」の被ダメージ状態で判定）
+    const tookDmgAmountMatch = effectText.match(/既にダメージを(\d+)以上受けている場合/);
+    if (tookDmgAmountMatch) {
+      const reqAmount = parseInt(tookDmgAmountMatch[1], 10);
+      if (wasTookDamageAmount < reqAmount) return;
+    } else if (effectText.includes('既にダメージを受けている場合')) {
+      if (!wasTookDamageThisTurn) return;
+    }
+
+    // 5. ボルテージ・手札・体力条件ガード
     const voltageAboveMatch = effectText.match(/ボルテージが(\d+)以上の時/);
     if (voltageAboveMatch) {
       const threshold = parseInt(voltageAboveMatch[1], 10);
@@ -191,21 +273,23 @@ export function applyCardEffects(state: GameState, card: ActiveCardData, isPlaye
       if (user.hp > threshold) return;
     }
 
+    // 6. アンコール / ターン終了時効果の予約
     if (effectText.includes("ターン終了時") || effectText.includes("このターンの最後に使用した時")) {
       if (!user.buffs.queuedEndTurnEffects) user.buffs.queuedEndTurnEffects = [];
       const isLast = effectText.includes("最後に使用した時");
       
       if (effectText.includes("残りボルテージの数だけカードを引く")) {
-        user.buffs.queuedEndTurnEffects.push({ type: 'draw_voltage', isLast });
+        user.buffs.queuedEndTurnEffects.push({ type: 'draw_voltage', isLast, cardId: card.id });
       } else if (effectText.includes("をドローする")) {
         const drawTarget = effectText.match(/「(.+?)」をドローする/);
         user.buffs.queuedEndTurnEffects.push({ 
           type: 'draw_specific', 
           name: drawTarget ? drawTarget[1] : null,
-          isLast
+          isLast,
+          cardId: card.id,
         });
       } else if (effectText.includes("3ヒールする")) {
-        user.buffs.queuedEndTurnEffects.push({ type: 'heal', value: 3, isLast });
+        user.buffs.queuedEndTurnEffects.push({ type: 'heal', value: 3, isLast, cardId: card.id });
       }
       return; 
     }
@@ -232,6 +316,28 @@ export function applyCardEffects(state: GameState, card: ActiveCardData, isPlaye
       }
     }
 
+    if (effectText.includes("相手のシールドを0にする")) {
+      target.shield = 0;
+    }
+
+    // 常時トリガー登録を先に判定（directDamageMatch / voltageRecoverMatch と競合させないため）
+    if (effectText.includes("センターが「藤島 慈」のカードを使用する度にボルテージを1回復")) {
+      user.buffs.meguVoltageActive = true;
+      return;
+    }
+    const sayakaTriggerMatch = effectText.match(
+      /センターが「村野\s*さやか」のカードを使用したとき、相手に(\d+)ダメージ/
+    );
+    if (sayakaTriggerMatch) {
+      user.buffs.sayakaDmgActive = true;
+      user.buffs.sayakaDmgValue = parseInt(sayakaTriggerMatch[1], 10) || 1;
+      return;
+    }
+    if (effectText.includes("ダメージを受けるたびに相手に1ダメージ")) {
+      user.buffs.damageReflectionActive = true;
+      return;
+    }
+
     const directDamageMatch = effectText.match(/相手に(\d+)ダメージ/);
     if (directDamageMatch) {
       const amount = parseInt(directDamageMatch[1], 10);
@@ -249,9 +355,11 @@ export function applyCardEffects(state: GameState, card: ActiveCardData, isPlaye
       addEvent('voltage', { value: amount });
     }
 
-    if (effectText.includes("シールドを3付与する")) {
-      user.shield += 3;
-      addEvent('shield', { value: 3 });
+    const shieldGrantMatch = effectText.match(/シールドを(\d+)付与する/);
+    if (shieldGrantMatch && !effectText.includes("使用する度に")) {
+      const amount = parseInt(shieldGrantMatch[1], 10);
+      user.shield += amount;
+      addEvent('shield', { value: amount });
     }
 
     if (effectText.includes("ダメージを受けた回数の分ヒールする")) {
@@ -260,10 +368,18 @@ export function applyCardEffects(state: GameState, card: ActiveCardData, isPlaye
         user.hp = Math.min(user.maxHp, user.hp + times);
         addEvent('heal', { value: times });
       }
-    } else if (effectText.includes("3ヒールする") && !effectText.includes("最後に使用")) {
+    } else if (
+      effectText.includes("3ヒールする") &&
+      !effectText.includes("最後に使用") &&
+      !effectText.includes("最初に使用")
+    ) {
       user.hp = Math.min(user.maxHp, user.hp + 3);
       addEvent('heal', { value: 3 });
-    } else if (effectText.includes("2ヒールする") && !effectText.includes("最初に使用")) {
+    } else if (
+      effectText.includes("2ヒールする") &&
+      !effectText.includes("最初に使用") &&
+      !effectText.includes("最後に使用")
+    ) {
       user.hp = Math.min(user.maxHp, user.hp + 2);
       addEvent('heal', { value: 2 });
     }
@@ -286,25 +402,19 @@ export function applyCardEffects(state: GameState, card: ActiveCardData, isPlaye
       }
     }
 
-    if (effectText.includes("ダメージを受けるたびに相手に1ダメージ")) {
-      user.buffs.damageReflectionActive = true;
-    }
-
     if (effectText.includes("次に使用するカードのパワーが2倍になる")) {
       user.buffs.doubleNextPower = true;
     }
 
-    if (effectText.includes("既にダメージを7以上受けている場合、相手は次のターンドローできない")) {
-      if ((user.buffs.tookDamageAmount || 0) >= 7) {
-        target.buffs.cannotDrawNextTurn = true;
-      }
+    if (effectText.includes("相手は次のターンドローできない")) {
+      target.buffs.cannotDrawNextTurn = true;
     }
 
     if (effectText.includes("手札を全て捨て、カードを3枚引く")) {
       while (user.hand.length > 0) {
         const c = user.hand.shift() as CardData;
         user.discard.push(c);
-        addEvent('discard', { card: c }); // ★ 捨てたカードのアニメを連携
+        addEvent('discard', { card: c });
       }
       handleDraw(3);
     }
@@ -345,9 +455,6 @@ export function applyCardEffects(state: GameState, card: ActiveCardData, isPlaye
     if (effectText.includes("センターが「乙宗 梢」のカードを使用する度にカードを1枚引く")) {
       user.buffs.kozueDrawActive = true;
     }
-    if (effectText.includes("センターが「村野 さやか」のカードを使用したとき、相手に3ダメージ") || effectText.includes("センターが「村野さやか」のカードを使用したとき、相手に3ダメージ")) {
-      user.buffs.sayakaDmgActive = true;
-    }
 
     const nextCostDownMatch = effectText.match(/次に使用するカードのコストを(\d+)下げる/);
     if (nextCostDownMatch) {
@@ -358,22 +465,39 @@ export function applyCardEffects(state: GameState, card: ActiveCardData, isPlaye
       user.buffs.doubleNextEffect = true;
     }
 
-    if (effectText.includes("カードを2枚引く") && !effectText.includes("ユニットが")) {
+    const centerDrawMatch = effectText.match(/センターが「(.+?)」のカードを(\d+)枚引く/);
+    if (centerDrawMatch) {
+      const centerName = centerDrawMatch[1];
+      const drawNum = parseInt(centerDrawMatch[2], 10) || 1;
+      for (let i = 0; i < drawNum; i++) {
+        const idx = user.deck.findIndex((c) => c.センター && c.センター.includes(centerName));
+        if (idx !== -1) {
+          const [c] = user.deck.splice(idx, 1);
+          if (user.hand.length >= 8) {
+            user.discard.push(c);
+            addEvent('overdraw', { card: c });
+          } else {
+            user.hand.push(c);
+            addEvent('draw', { count: 1 });
+          }
+        }
+      }
+    }
+
+    if (effectText.includes("カードを2枚引く") && !effectText.includes("ユニットが") && !effectText.includes("センターが")) {
       handleDraw(2);
-    } else if (effectText.includes("カードを1枚引く") && !effectText.includes("ユニットが") && !effectText.includes("Junction") && !effectText.includes("使用する度に")) {
+    } else if (effectText.includes("カードを1枚引く") && !effectText.includes("ユニットが") && !effectText.includes("センターが") && !effectText.includes("Junction") && !effectText.includes("使用する度に")) {
       handleDraw(1);
     }
 
-const drawTargetMatch = effectText.match(/「(.+?)」をドローする/);
+    const drawTargetMatch = effectText.match(/「(.+?)」を(?:ドローする|引く)/);
     let drawTargetName = drawTargetMatch ? drawTargetMatch[1] : null;
 
-    // 「同名カードをドローする」などの効果テキストへの対応
     if (effectText.includes("同名カードを") || effectText.includes("同名のカードを")) {
       drawTargetName = card.曲名;
     }
 
     if (drawTargetName && !effectText.includes("ターン終了時") && !effectText.includes("最後に使用した時")) {
-      // デッキ内に該当のカードが存在するか確認し、ある場合のみ引く
       const targetIdx = user.deck.findIndex(c => c.曲名 && c.曲名.includes(drawTargetName!));
       if (targetIdx !== -1) {
         const [drawn] = user.deck.splice(targetIdx, 1);
@@ -386,12 +510,12 @@ const drawTargetMatch = effectText.match(/「(.+?)」をドローする/);
         }
       }
     } else if (effectText.includes("をドローする") && !drawTargetName && !effectText.includes("ターン終了時") && !effectText.includes("最後に使用した時")) {
-      handleDraw(1); // カード名の指定がない通常のドロー
+      handleDraw(1);
     }
 
     if (effectText.includes("手札をランダムに1枚捨てる") || effectText.includes("手札から1枚選び捨てる")) {
       const discarded = discardRandomFromHand(user);
-      if (discarded) addEvent('discard', { card: discarded }); // ★ 捨てたカードのアニメを連携
+      if (discarded) addEvent('discard', { card: discarded });
     }
 
     if (effectText.includes("このターン中、自分へのダメージが0になる")) {
@@ -446,13 +570,11 @@ const drawTargetMatch = effectText.match(/「(.+?)」をドローする/);
 
   const selfDmg = Number(card.ダメージ) || 0;
   if (selfDmg > 0 && !user.buffs.damageImmune) {
-    const actualSelfDmg = useDouble ? selfDmg * 2 : selfDmg;
-    if (useDouble) consumedDouble = true;
-    user.hp -= actualSelfDmg;
+    user.hp -= selfDmg;
     user.buffs.tookDamageThisTurn = true;
-    user.buffs.tookDamageAmount = (user.buffs.tookDamageAmount || 0) + actualSelfDmg;
+    user.buffs.tookDamageAmount = (user.buffs.tookDamageAmount || 0) + selfDmg;
     user.buffs.tookDamageCount = (user.buffs.tookDamageCount || 0) + 1;
-    addEvent('damage_self', { value: actualSelfDmg });
+    addEvent('damage_self', { value: selfDmg });
 
     if (user.buffs.damageReflectionActive) {
       applyDamage(target, 1, addEvent, 'reflection', isPlayer);
@@ -462,6 +584,10 @@ const drawTargetMatch = effectText.match(/「(.+?)」をドローする/);
   let heal = Number(card.ヒール) || 0;
   if (user.buffs.doubleThisCard) heal *= 2;
   if (heal > 0) {
+    if (useDouble && !consumedDouble) {
+      heal *= 2;
+      consumedDouble = true;
+    }
     user.hp = Math.min(user.maxHp, user.hp + heal);
     addEvent('heal', { value: heal });
   }
@@ -495,12 +621,51 @@ const drawTargetMatch = effectText.match(/「(.+?)」をドローする/);
   user.buffs.doubleThisCard = false; 
 
   // ★ 発動「前」から有効だった場合のみ判定する（自己参照バグの回避）
-  if (wasKozueDrawActive && card.センター.includes("乙宗 梢")) {
+  if (wasKozueDrawActive && card.センター?.includes("乙宗 梢")) {
     handleDraw(1);
   }
-  if (wasSayakaDmgActive && (card.センター.includes("村野さやか") || card.センター.includes("村野 さやか"))) {
-    applyDamage(target, 3, addEvent, 'sayaka', isPlayer);
+  if (wasSayakaDmgActive && (card.センター?.includes("村野さやか") || card.センター?.includes("村野 さやか"))) {
+    applyDamage(target, wasSayakaDmgValue, addEvent, 'sayaka', isPlayer);
+  }
+  if (wasMeguVoltageActive && card.センター?.includes("藤島 慈")) {
+    user.currentVoltage = Math.min(user.maxVoltage, user.currentVoltage + 1);
+    addEvent('voltage', { value: 1 });
   }
 
-  return { newState, events };
+  // Canonical effect resolution order:
+  // Heal > Shield > Self-Damage > Attack > Voltage/Buff > Discard > Draw
+  const eventPhaseOrder = (type: string): number => {
+    switch (type) {
+      case 'heal':
+        return 0;
+      case 'shield':
+        return 1;
+      case 'damage_self':
+        return 2;
+      case 'damage':
+        return 3;
+      case 'voltage':
+      case 'sp_recover':
+      case 'buff':
+        return 4;
+      case 'discard':
+        return 5;
+      case 'draw':
+      case 'overdraw':
+      case 'discard_select':
+        return 6;
+      default:
+        return 4;
+    }
+  };
+
+  const orderedEvents = events
+    .map((ev, index) => ({ ev, index }))
+    .sort((a, b) => {
+      const diff = eventPhaseOrder(a.ev.type) - eventPhaseOrder(b.ev.type);
+      return diff !== 0 ? diff : a.index - b.index;
+    })
+    .map((entry) => entry.ev);
+
+  return { newState, events: orderedEvents };
 }

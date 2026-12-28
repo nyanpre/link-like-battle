@@ -1,8 +1,10 @@
 // src/hooks/useBattleLogic.ts
 import { useState, useEffect, useRef } from 'react';
-import { getCalculatedCost, applyCardEffects, drawCard as engineDrawCard } from '../utils/battleEngine';
+import { getCalculatedCost, canPlayCard, applyCardEffects, drawCard as engineDrawCard } from '../utils/battleEngine';
 import { buildDeckFromList, generateCPUDeck, createInitialState } from '../utils/gameLogic';
-import { GameState, CardData } from '../types';
+import { GameState, CardData, FloatingEffectKind, FloatingTextItem, GameMode, ScreenName } from '../types';
+import { useFeedback } from '../context/FeedbackContext';
+import { playSfx } from '../utils/soundEffects';
 
 const VOLTAGE_FIRST = [0,1,1,2,2,3,3,4,4,5,5,6,6,7,7,8,8,9,9,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10];
 const VOLTAGE_SECOND = [0,2,2,2,3,3,4,4,5,5,6,6,7,7,8,8,9,9,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10];
@@ -23,10 +25,10 @@ function getDrawCount(isFirstPlayer: boolean, globalTurn: number) {
 interface UseBattleLogicProps {
   gameState: GameState;
   setGameState: React.Dispatch<React.SetStateAction<GameState | null>>;
-  gameMode: string | null;
+  gameMode: GameMode;
   roomId: string;
   isHost: boolean;
-  setScreen: (screen: string) => void;
+  setScreen: (screen: ScreenName) => void;
   selectedCard: CardData | null;
   setSelectedCard: (card: CardData | null) => void;
   syncDB: (state: GameState) => void; 
@@ -35,12 +37,15 @@ interface UseBattleLogicProps {
 export const useBattleLogic = ({
   gameState, setGameState, gameMode, isHost, syncDB
 }: UseBattleLogicProps) => {
-  const [damageTexts, setDamageTexts] = useState<{id: number, x: number, y: number, text: string, color: string, cssClass: string}[]>([]);
+  const { confirm } = useFeedback();
+  const [damageTexts, setDamageTexts] = useState<FloatingTextItem[]>([]);
   const [showDiscard, setShowDiscard] = useState<{ show: boolean, owner: 'player' | 'enemy' | null }>({ show: false, owner: null });
   const [overdrawnCards, setOverdrawnCards] = useState<{id: number, card: CardData, isPlayer: boolean}[]>([]);
   const [selectFromDiscard, setSelectFromDiscard] = useState<{ show: boolean, maxCost: number, excludeId?: string, reason: string } | null>(null);
   
   const cpuTurnRef = useRef<any>(null);
+  const gameStateRef = useRef<GameState>(gameState);
+  gameStateRef.current = gameState;
 
   useEffect(() => {
     if (!gameState || gameState.battleResult || gameState.isCoinFlipPhase) return;
@@ -55,6 +60,9 @@ export const useBattleLogic = ({
           else if (prev.player.hp <= 0) result = "LOSE";
           
           if (!result) return prev;
+
+          if (result === 'WIN') playSfx('victory');
+          else if (result === 'LOSE') playSfx('defeat');
 
           const finalState = { ...prev, battleResult: result };
           if (gameMode === 'online') syncDB(finalState); // ★ DB保存を委託
@@ -132,14 +140,22 @@ export const useBattleLogic = ({
     }
   }, [gameState?.turnBanner, gameState?.isCoinFlipPhase, setGameState]);
 
-  const addDamageText = (x: number, y: number, text: string, color = '#ef4444', cssClass = 'damage-text') => {
+  const addDamageText = (
+    x: number,
+    y: number,
+    text: string,
+    color = '#ef4444',
+    cssClass = 'damage-text',
+    kind: FloatingEffectKind = 'damage'
+  ) => {
     const id = Math.random();
-    setDamageTexts(prev => [...prev, { id, x, y, text, color, cssClass }]);
-    // ★ 修正1: 1200 から 1500 に変更（テキストが画面に留まる時間を長くする）
+    setDamageTexts(prev => [...prev, { id, x, y, text, color, cssClass, kind }]);
     setTimeout(() => { setDamageTexts(prev => prev.filter(dt => dt.id !== id)); }, 1500); 
   };
 
-  const addDrawEffect = (x: number, y: number, text: string) => { addDamageText(x, y, text, '#3b82f6', 'draw-effect-text'); };
+  const addDrawEffect = (x: number, y: number, text: string) => {
+    addDamageText(x, y, text, '#007A91', 'draw-effect-text', 'draw');
+  };
 
   const triggerAnimation = (target: string, type: string) => {
     const key = `${target}${type}`; // 例: "playerDamage", "enemyHeal"
@@ -150,12 +166,33 @@ export const useBattleLogic = ({
   };
 
   const startTurn = (isPlayer: boolean) => {
+    playSfx('turn');
     setGameState((prev: any) => {
       const nextGlobalTurn = prev.turn + 1;
       const prevTarget = isPlayer ? prev.enemy : prev.player;
       const newPrevTarget = {
         ...prevTarget,
-        buffs: { ...prevTarget.buffs, damageImmune: false, kozueDrawActive: false, sayakaDmgActive: false, doubleNextEffect: false, onyourmark102Active: false, yupYupYupActive: false, damageReflectionActive: false, tookDamageThisTurn: false, tookDamageAmount: 0, tookDamageCount: 0, turnCardsPlayed: [], turnCardsPlayedDetails: [] }
+        buffs: {
+          ...prevTarget.buffs,
+          damageImmune: false,
+          doubleDamageTakenThisTurn: false,
+          doubleNextPower: false,
+          doubleThisCard: false,
+          kozueDrawActive: false,
+          sayakaDmgActive: false,
+          sayakaDmgValue: 0,
+          meguVoltageActive: false,
+          shieldOnPlayActive: false,
+          doubleNextEffect: false,
+          onyourmark102Active: false,
+          yupYupYupActive: false,
+          damageReflectionActive: false,
+          tookDamageThisTurn: false,
+          tookDamageAmount: 0,
+          tookDamageCount: 0,
+          turnCardsPlayed: [],
+          turnCardsPlayedDetails: [],
+        },
       };
       
       const target = isPlayer ? prev.player : prev.enemy;
@@ -163,9 +200,30 @@ export const useBattleLogic = ({
       const newMax = getVoltage(amIFirstPlayer, nextGlobalTurn);
       const drawCount = getDrawCount(amIFirstPlayer, nextGlobalTurn);
       
-      let newTarget = {
+      const newTarget = {
         ...target, maxVoltage: newMax, currentVoltage: newMax, deck: [...target.deck], hand: [...target.hand], discard: [...target.discard],
-        buffs: { ...target.buffs, damageImmune: false, kozueDrawActive: false, sayakaDmgActive: false, doubleNextEffect: false, onyourmark102Active: false, yupYupYupActive: false, damageReflectionActive: false, tookDamageThisTurn: false, tookDamageAmount: 0, nextCardCostDown: 0, turnCardsPlayed: [], turnCardsPlayedDetails: [] }
+        buffs: {
+          ...target.buffs,
+          damageImmune: false,
+          doubleDamageTakenThisTurn: false,
+          doubleNextPower: false,
+          doubleThisCard: false,
+          kozueDrawActive: false,
+          sayakaDmgActive: false,
+          sayakaDmgValue: 0,
+          meguVoltageActive: false,
+          shieldOnPlayActive: false,
+          doubleNextEffect: false,
+          onyourmark102Active: false,
+          yupYupYupActive: false,
+          damageReflectionActive: false,
+          tookDamageThisTurn: false,
+          tookDamageAmount: 0,
+          tookDamageCount: 0,
+          nextCardCostDown: 0,
+          turnCardsPlayed: [],
+          turnCardsPlayedDetails: [],
+        },
       };
 
       if (newTarget.buffs.cannotDrawNextTurn) {
@@ -174,7 +232,7 @@ export const useBattleLogic = ({
           ...prev, isPlayerTurn: isPlayer, turnBanner: isPlayer ? "YOUR TURN (NO DRAW)" : (gameMode === 'cpu' ? "CPU TURN (NO DRAW)" : "ENEMY TURN (NO DRAW)"),
           setlist: [], enemyPlayedCard: null, player: isPlayer ? newTarget : newPrevTarget, enemy: isPlayer ? newPrevTarget : newTarget, turn: nextGlobalTurn
         };
-        if (gameMode === 'online' && syncDB) syncDB(newState); // ★ 追加：ターン移行を相手に送信
+        if (gameMode === 'online' && syncDB) syncDB(newState);
         return newState;
       }
       
@@ -191,7 +249,7 @@ export const useBattleLogic = ({
         ...prev, isPlayerTurn: isPlayer, turnBanner: isPlayer ? "YOUR TURN" : (gameMode === 'cpu' ? "CPU TURN" : "ENEMY TURN"),
         setlist: [], enemyPlayedCard: null, player: isPlayer ? newTarget : newPrevTarget, enemy: isPlayer ? newPrevTarget : newTarget, turn: nextGlobalTurn
       };
-      if (gameMode === 'online' && syncDB) syncDB(newState); // ★ 追加：ターン移行を相手に送信
+      if (gameMode === 'online' && syncDB) syncDB(newState);
       return newState;
     });
   };
@@ -216,33 +274,30 @@ export const useBattleLogic = ({
       const queued = prev.player.buffs.queuedEndTurnEffects;
       if (!queued || queued.length === 0) return prev;
       
+      const lastCardId = prev.setlist?.[prev.setlist.length - 1]?.card?.id;
       const newPlayer = { ...prev.player, deck: [...prev.player.deck], hand: [...prev.player.hand], discard: [...prev.player.discard], buffs: { ...prev.player.buffs, queuedEndTurnEffects: [] } };
       
       queued.forEach((effect: any) => {
+        // Enforce 「このターンの最後に使用した時」 (e.g., Colorfulness)
+        if (effect.isLast && effect.cardId && lastCardId !== effect.cardId) {
+          return;
+        }
         if (effect.type === 'draw_voltage') {
           for (let i = 0; i < newPlayer.currentVoltage; i++) { 
             const res = engineDrawCard(newPlayer); 
             if (res.overdrawn && res.card) setTimeout(() => triggerOverdrawAnim(res.card as CardData, true), i * 200);
           }
         } else if (effect.type === 'draw_specific' && effect.name) {
+          // Draw ONLY from deck (山札). If missing from deck, draw simply does not happen.
           const idx = newPlayer.deck.findIndex((c: any) => c.曲名 === effect.name);
           if (idx !== -1) {
             const [found] = newPlayer.deck.splice(idx, 1);
             if (found) {
-                if (newPlayer.hand.length >= 8) {
-                   newPlayer.discard.push(found);
-                   setTimeout(() => triggerOverdrawAnim(found, true), 300);
-                } else newPlayer.hand.push(found);
-            }
-          } else {
-            const dIdx = newPlayer.discard.findIndex((c: any) => c.曲名 === effect.name);
-            if (dIdx !== -1) {
-              const [found] = newPlayer.discard.splice(dIdx, 1);
-              if (found) {
-                  if (newPlayer.hand.length >= 8) {
-                     newPlayer.discard.push(found);
-                     setTimeout(() => triggerOverdrawAnim(found, true), 300);
-                  } else newPlayer.hand.push(found);
+              if (newPlayer.hand.length >= 8) {
+                newPlayer.discard.push(found);
+                setTimeout(() => triggerOverdrawAnim(found, true), 300);
+              } else {
+                newPlayer.hand.push(found);
               }
             }
           }
@@ -253,33 +308,20 @@ export const useBattleLogic = ({
       return { ...prev, player: newPlayer };
     });
 
-    setGameState((prev: any) => {
-      const lastPlayed = prev.setlist[prev.setlist.length - 1];
-      if (lastPlayed && lastPlayed.owner === 'player' && lastPlayed.card.曲名 === 'Dream Believers') {
-        const deckIdx = prev.player.deck.findIndex((c: any) => c.曲名 === 'Dream Believers');
-        if (deckIdx !== -1) {
-          const newPlayer = { ...prev.player, deck: [...prev.player.deck], hand: [...prev.player.hand] };
-          const [dbCard] = newPlayer.deck.splice(deckIdx, 1);
-          newPlayer.hand.push(dbCard);
-          return { ...prev, player: newPlayer };
-        }
-      }
-      return prev;
-    });
     startTurn(false);
   };
 
   useEffect(() => {
     if (!gameState) return;
     if (gameState.isPlayerTurn && !gameState.isCoinFlipPhase && !gameState.turnBanner && gameState.player.hp > 0 && gameState.enemy.hp > 0 && !gameState.isAnimating && !selectFromDiscard) {
-      const hasPlayable = gameState.player.hand.some((c: any) => gameState.player.currentVoltage >= getCalculatedCost(c, gameState.player));
+      const hasPlayable = gameState.player.hand.some((c: any) => canPlayCard(c, gameState.player).playable);
       const canUseSP = !gameState.player.specialUsed;
       if (!hasPlayable && !canUseSP) {
         const t = setTimeout(() => endTurnPlayer(), 800);
         return () => clearTimeout(t);
       }
     }
-  }, [gameState?.isPlayerTurn, gameState?.player?.currentVoltage, gameState?.player?.hand?.length, gameState?.player?.specialUsed, gameState?.turnBanner, gameState?.isCoinFlipPhase, gameState?.isAnimating, selectFromDiscard]);
+  }, [gameState?.isPlayerTurn, gameState?.player?.currentVoltage, gameState?.player?.hand?.length, gameState?.player?.deck?.length, gameState?.player?.specialUsed, gameState?.turnBanner, gameState?.isCoinFlipPhase, gameState?.isAnimating, selectFromDiscard]);
 
   useEffect(() => {
     if (!gameState || gameMode !== 'cpu') return;
@@ -291,7 +333,7 @@ export const useBattleLogic = ({
 
   const playEnemyTurn = () => {
     const { enemy } = gameState;
-    const affordable = enemy.hand.filter((c: any) => getCalculatedCost(c, enemy) <= enemy.currentVoltage);
+    const affordable = enemy.hand.filter((c: any) => canPlayCard(c, enemy).playable);
     
     if (affordable.length > 0) {
       const cardToPlay = affordable[Math.floor(Math.random() * affordable.length)];
@@ -311,9 +353,13 @@ export const useBattleLogic = ({
         const queued = prev.enemy.buffs.queuedEndTurnEffects;
         if (!queued || queued.length === 0) return prev;
         
+        const lastCardId = prev.setlist?.[prev.setlist.length - 1]?.card?.id;
         const newEnemy = { ...prev.enemy, deck: [...prev.enemy.deck], hand: [...prev.enemy.hand], discard: [...prev.enemy.discard], buffs: { ...prev.enemy.buffs, queuedEndTurnEffects: [] } };
         
         queued.forEach((effect: any) => {
+          if (effect.isLast && effect.cardId && lastCardId !== effect.cardId) {
+            return;
+          }
           if (effect.type === 'draw_voltage') {
             for (let i = 0; i < newEnemy.currentVoltage; i++) { 
                const res = engineDrawCard(newEnemy);
@@ -324,20 +370,11 @@ export const useBattleLogic = ({
             if (idx !== -1) {
               const [found] = newEnemy.deck.splice(idx, 1);
               if (found) {
-                  if (newEnemy.hand.length >= 8) {
-                     newEnemy.discard.push(found);
-                     setTimeout(() => triggerOverdrawAnim(found, false), 300);
-                  } else newEnemy.hand.push(found);
-              }
-            } else {
-              const dIdx = newEnemy.discard.findIndex((c: any) => c.曲名 === effect.name);
-              if (dIdx !== -1) {
-                const [found] = newEnemy.discard.splice(dIdx, 1);
-                if (found) {
-                    if (newEnemy.hand.length >= 8) {
-                       newEnemy.discard.push(found);
-                       setTimeout(() => triggerOverdrawAnim(found, false), 300);
-                    } else newEnemy.hand.push(found);
+                if (newEnemy.hand.length >= 8) {
+                  newEnemy.discard.push(found);
+                  setTimeout(() => triggerOverdrawAnim(found, false), 300);
+                } else {
+                  newEnemy.hand.push(found);
                 }
               }
             }
@@ -353,11 +390,13 @@ export const useBattleLogic = ({
   };
 
   const playCard = (card: CardData, isPlayer: boolean, ignoreCost = false) => {
-    if (gameState.isAnimating) return;
+    const currentSnapshot = gameStateRef.current;
+    if (!currentSnapshot || currentSnapshot.isAnimating) return;
 
-    const userCheck = isPlayer ? gameState.player : gameState.enemy;
-    const costCheck = getCalculatedCost(card, userCheck);
-    if (!ignoreCost && userCheck.currentVoltage < costCheck) return;
+    const userCheck = isPlayer ? currentSnapshot.player : currentSnapshot.enemy;
+    if (!ignoreCost && !canPlayCard(card, userCheck).playable) return;
+
+    playSfx('cardPlay');
 
     setGameState((prev: any) => {
       const newState = {
@@ -368,13 +407,13 @@ export const useBattleLogic = ({
       };
       const user = isPlayer ? newState.player : newState.enemy;
 
-      let cost = getCalculatedCost(card, user);
+      const cost = getCalculatedCost(card, user);
       
       if (!ignoreCost) {
-          if (user.currentVoltage < cost) return prev;
-          user.currentVoltage -= cost;
-          if (user.buffs.nextCardCostDown > 0) user.buffs.nextCardCostDown = 0;
-          user.hand = user.hand.filter((c: any) => c.id !== card.id);
+        if (user.currentVoltage < cost) return prev;
+        user.currentVoltage -= cost;
+        if (user.buffs.nextCardCostDown > 0) user.buffs.nextCardCostDown = 0;
+        user.hand = user.hand.filter((c: any) => c.id !== card.id);
       }
       
       user.discard.push(card);
@@ -389,86 +428,232 @@ export const useBattleLogic = ({
       return newState;
     });
 
+    // Run effect resolution & schedule staged timers OUTSIDE setGameState updater
+    // so React 18 StrictMode never double-executes damage/heal/shield/draw!
     setTimeout(() => {
-      setGameState((prevState: any) => {
-        if (!prevState.isAnimating) return prevState;
-        
-        const { newState, events } = applyCardEffects(prevState, card, isPlayer);
-        
-        let effectIndex = 0;
-        events.forEach((ev: any) => {
-          const delay = effectIndex * 1000; 
-          const offsetX = 30 + (effectIndex % 3) * 60; 
-          const offsetY = (effectIndex % 3) * 40; 
-          effectIndex++;
-          setTimeout(() => {
-            if (ev.type === 'damage') {
-              const isTargetPlayer = ev.data.target === 'player';
-              const baseY = isTargetPlayer ? window.innerHeight - 200 : 200;
-              addDamageText(offsetX, baseY - offsetY, `-${ev.data.value}`, '#ef4444', 'damage-text');
-              triggerAnimation(isTargetPlayer ? 'player' : 'enemy', 'Shake');  // ★揺らす
-              triggerAnimation(isTargetPlayer ? 'player' : 'enemy', 'Damage'); // ★赤く光らせる
-            }
-            if (ev.type === 'damage_self') {
-              const baseY = isPlayer ? window.innerHeight - 200 : 200;
-              addDamageText(offsetX, baseY - offsetY, `-${ev.data.value}`, '#ff6b35', 'damage-text');
-              triggerAnimation(isPlayer ? 'player' : 'enemy', 'Shake');  // ★揺らす
-              triggerAnimation(isPlayer ? 'player' : 'enemy', 'Damage'); // ★赤く光らせる
-            }
-            if (ev.type === 'heal') {
-              const baseY = isPlayer ? window.innerHeight - 200 : 200;
-              addDamageText(offsetX, baseY - offsetY, `+${ev.data.value}`, '#10b981', 'heal-text');
-              triggerAnimation(isPlayer ? 'player' : 'enemy', 'Heal'); // ★緑に光らせる
-            }
-            if (ev.type === 'voltage') {
-              const baseY = isPlayer ? window.innerHeight - 200 : 200;
-              addDamageText(offsetX, baseY - offsetY, `+⚡${ev.data.value}`, '#f59e0b', 'voltage-text');
-              triggerAnimation(isPlayer ? 'player' : 'enemy', 'Voltage'); // ★黄色に光らせる
-            }
-            if (ev.type === 'shield') {
-              const baseY = isPlayer ? window.innerHeight - 200 : 200;
-              addDamageText(offsetX, baseY - offsetY, `+🛡${ev.data.value}`, '#3b82f6', 'shield-text');
-              triggerAnimation(isPlayer ? 'player' : 'enemy', 'Shield'); // ★青く光らせる
-            }
-            if (ev.type === 'draw') {
-              const baseY = isPlayer ? window.innerHeight / 2 : window.innerHeight / 2 - 60;
-              addDrawEffect(window.innerWidth / 2 - 60, baseY, `Draw ${ev.data.count || 1}`);
-            }
-            if (ev.type === 'discard' || ev.type === 'overdraw') {
-              if (ev.data.card) triggerOverdrawAnim(ev.data.card, isPlayer);
-            }
-            if (ev.type === 'discard_select' && isPlayer) {
-              setSelectFromDiscard({ show: true, maxCost: ev.data.maxCost, reason: ev.data.reason, excludeId: ev.data.excludeId });
-            }
-          }, delay);
-        });
+      const prevState = gameStateRef.current;
+      if (!prevState || !prevState.isAnimating) return;
 
-        // ★ 修正3: 効果全体が終わるまでの合計待機時間も 600 -> 1000 に変更
-        const totalDelay = Math.max(effectIndex * 1000, 1000); 
-        const forceTurnEnd = newState.forceTurnEnd;
+      const { newState: finalResolvedState, events } = applyCardEffects(prevState, card, isPlayer);
+
+      const healEvents = events.filter((ev: any) => ev.type === 'heal');
+      const shieldEvents = events.filter((ev: any) => ev.type === 'shield');
+      const selfDmgEvents = events.filter((ev: any) => ev.type === 'damage_self');
+      const attackEvents = events.filter((ev: any) => ev.type === 'damage');
+      const voltageEvents = events.filter((ev: any) => ev.type === 'voltage');
+      const discardEvents = events.filter((ev: any) => ev.type === 'discard');
+      const drawEvents = events.filter(
+        (ev: any) =>
+          ev.type === 'draw' || ev.type === 'overdraw' || ev.type === 'discard_select'
+      );
+
+      type PhaseKind = 'heal' | 'shield' | 'damage_self' | 'attack' | 'voltage' | 'discard' | 'draw';
+      const phases: Array<{ kind: PhaseKind; items: any[] }> = [];
+      if (healEvents.length > 0) phases.push({ kind: 'heal', items: healEvents });
+      if (shieldEvents.length > 0) phases.push({ kind: 'shield', items: shieldEvents });
+      if (selfDmgEvents.length > 0) phases.push({ kind: 'damage_self', items: selfDmgEvents });
+      if (attackEvents.length > 0) phases.push({ kind: 'attack', items: attackEvents });
+      if (voltageEvents.length > 0) phases.push({ kind: 'voltage', items: voltageEvents });
+      if (discardEvents.length > 0) phases.push({ kind: 'discard', items: discardEvents });
+      if (drawEvents.length > 0) phases.push({ kind: 'draw', items: drawEvents });
+
+      const PHASE_INTERVAL_MS = 580;
+      const initialDelayMs = phases.length === 1 && phases[0].kind === 'draw' ? 420 : 0;
+
+      phases.forEach((phase, phaseIdx) => {
+        const phaseDelay = initialDelayMs + phaseIdx * PHASE_INTERVAL_MS;
 
         setTimeout(() => {
-           setGameState((current: any) => {
-             if (!current) return current;
-             const finalState = { ...current, isAnimating: false, enemyPlayedCard: null };
-             if (gameMode === 'online' && isPlayer) {
-               syncDB(finalState); // ★ DB保存を委託
-             }
-             return finalState;
-           });
+          if (phase.kind === 'heal') {
+            playSfx('heal');
+            const totalHeal = phase.items.reduce((sum: number, ev: any) => sum + (Number(ev.data.value) || 0), 0);
+            setGameState((cur: any) => {
+              if (!cur) return cur;
+              const actorKey = isPlayer ? 'player' : 'enemy';
+              return {
+                ...cur,
+                [actorKey]: {
+                  ...cur[actorKey],
+                  hp: Math.min(cur[actorKey].maxHp, cur[actorKey].hp + totalHeal),
+                },
+              };
+            });
+            const baseY = isPlayer ? window.innerHeight - 170 : 120;
+            addDamageText(48, baseY, `+${totalHeal}`, '#15803D', 'heal-text', 'heal');
+            triggerAnimation(isPlayer ? 'player' : 'enemy', 'Heal');
+          } else if (phase.kind === 'shield') {
+            playSfx('shield');
+            const totalShield = phase.items.reduce((sum: number, ev: any) => sum + (Number(ev.data.value) || 0), 0);
+            setGameState((cur: any) => {
+              if (!cur) return cur;
+              const actorKey = isPlayer ? 'player' : 'enemy';
+              return {
+                ...cur,
+                [actorKey]: {
+                  ...cur[actorKey],
+                  shield: cur[actorKey].shield + totalShield,
+                },
+              };
+            });
+            const baseY = isPlayer ? window.innerHeight - 170 : 120;
+            addDamageText(56, baseY, `+${totalShield}`, '#1D4ED8', 'shield-text', 'shield');
+            triggerAnimation(isPlayer ? 'player' : 'enemy', 'Shield');
+          } else if (phase.kind === 'damage_self') {
+            playSfx('damageSelf');
+            const totalSelfDmg = phase.items.reduce((sum: number, ev: any) => sum + (Number(ev.data.value) || 0), 0);
+            setGameState((cur: any) => {
+              if (!cur) return cur;
+              const actorKey = isPlayer ? 'player' : 'enemy';
+              return {
+                ...cur,
+                [actorKey]: {
+                  ...cur[actorKey],
+                  hp: Math.max(0, cur[actorKey].hp - totalSelfDmg),
+                },
+              };
+            });
+            const baseY = isPlayer ? window.innerHeight - 170 : 120;
+            addDamageText(44, baseY, `-${totalSelfDmg}`, '#7E22CE', 'damage-text', 'damage_self');
+            triggerAnimation(isPlayer ? 'player' : 'enemy', 'Shake');
+            triggerAnimation(isPlayer ? 'player' : 'enemy', 'Damage');
+          } else if (phase.kind === 'attack') {
+            playSfx('attack');
+            setGameState((cur: any) => {
+              if (!cur) return cur;
+              const next = {
+                ...cur,
+                player: { ...cur.player },
+                enemy: { ...cur.enemy },
+              };
+              phase.items.forEach((ev: any) => {
+                const targetKey = ev.data.target === 'player' ? 'player' : 'enemy';
+                const rawDmg = Number(ev.data.originalValue ?? ev.data.value) || 0;
+                const blocked = Math.min(next[targetKey].shield, rawDmg);
+                next[targetKey].shield -= blocked;
+                const hpLoss = Number(ev.data.value) || 0;
+                next[targetKey].hp = Math.max(0, next[targetKey].hp - hpLoss);
+              });
+              return next;
+            });
 
-           if (forceTurnEnd) {
-             if (isPlayer) endTurnPlayer();
-             else startTurn(true);
-           }
-        }, totalDelay);
+            phase.items.forEach((ev: any, idx: number) => {
+              const offsetX = 36 + (idx % 3) * 56;
+              const offsetY = (idx % 3) * 34;
+              const isTargetPlayer = ev.data.target === 'player';
+              const baseY = isTargetPlayer ? window.innerHeight - 170 : 120;
+              const shown = ev.data.value > 0 ? `-${ev.data.value}` : 'BLOCK';
+              addDamageText(offsetX, baseY - offsetY, shown, '#B91C1C', 'damage-text', 'damage');
+              triggerAnimation(isTargetPlayer ? 'player' : 'enemy', 'Shake');
+              triggerAnimation(isTargetPlayer ? 'player' : 'enemy', 'Damage');
+            });
+          } else if (phase.kind === 'voltage') {
+            playSfx('voltage');
+            const totalVoltage = phase.items.reduce((sum: number, ev: any) => sum + (Number(ev.data.value) || 0), 0);
+            setGameState((cur: any) => {
+              if (!cur) return cur;
+              const actorKey = isPlayer ? 'player' : 'enemy';
+              return {
+                ...cur,
+                [actorKey]: {
+                  ...cur[actorKey],
+                  currentVoltage: Math.min(cur[actorKey].maxVoltage, cur[actorKey].currentVoltage + totalVoltage),
+                },
+              };
+            });
+            const baseY = isPlayer ? window.innerHeight - 170 : 120;
+            addDamageText(64, baseY, `+${totalVoltage}`, '#B45309', 'voltage-text', 'voltage');
+            triggerAnimation(isPlayer ? 'player' : 'enemy', 'Voltage');
+          } else if (phase.kind === 'discard') {
+            playSfx('cardPlay');
+            const discardedIds = new Set(phase.items.map((ev: any) => ev.data?.card?.id).filter(Boolean));
+            setGameState((cur: any) => {
+              if (!cur) return cur;
+              const actorKey = isPlayer ? 'player' : 'enemy';
+              const remainingHand = cur[actorKey].hand.filter((c: any) => !discardedIds.has(c.id));
+              const addedDiscards = phase.items.map((ev: any) => ev.data?.card).filter(Boolean);
+              return {
+                ...cur,
+                [actorKey]: {
+                  ...cur[actorKey],
+                  hand: remainingHand,
+                  discard: [...cur[actorKey].discard, ...addedDiscards],
+                },
+              };
+            });
+            phase.items.forEach((ev: any) => {
+              if (ev.data?.card) triggerOverdrawAnim(ev.data.card, isPlayer);
+            });
+          } else if (phase.kind === 'draw') {
+            playSfx('draw');
+            setGameState((cur: any) => {
+              if (!cur) return cur;
+              return {
+                ...cur,
+                player: {
+                  ...cur.player,
+                  hand: finalResolvedState.player.hand,
+                  deck: finalResolvedState.player.deck,
+                  discard: finalResolvedState.player.discard,
+                  hp: finalResolvedState.player.hp,
+                },
+                enemy: {
+                  ...cur.enemy,
+                  hand: finalResolvedState.enemy.hand,
+                  deck: finalResolvedState.enemy.deck,
+                  discard: finalResolvedState.enemy.discard,
+                  hp: finalResolvedState.enemy.hp,
+                },
+              };
+            });
 
-        newState.isAnimating = true;
-        if (!isPlayer) newState.enemyPlayedCard = card;
-
-        return newState;
+            const drawCount = phase.items
+              .filter((ev: any) => ev.type === 'draw')
+              .reduce((sum: number, ev: any) => sum + (Number(ev.data.count) || 1), 0);
+            if (drawCount > 0) {
+              const baseY = isPlayer ? window.innerHeight / 2 : window.innerHeight / 2 - 50;
+              addDrawEffect(window.innerWidth / 2 - 55, baseY, `Draw ${drawCount}`);
+            }
+            phase.items.forEach((ev: any) => {
+              if (ev.type === 'overdraw' && ev.data.card) {
+                triggerOverdrawAnim(ev.data.card, isPlayer);
+              }
+              if (ev.type === 'discard_select' && isPlayer) {
+                setSelectFromDiscard({
+                  show: true,
+                  maxCost: ev.data.maxCost,
+                  reason: ev.data.reason,
+                  excludeId: ev.data.excludeId,
+                });
+              }
+            });
+          }
+        }, phaseDelay);
       });
-    }, 300);
+
+      const totalDelay = Math.max(initialDelayMs + phases.length * PHASE_INTERVAL_MS + 200, 650);
+      const forceTurnEnd = finalResolvedState.forceTurnEnd;
+
+      setTimeout(() => {
+        setGameState((current: any) => {
+          if (!current) return current;
+          const finalState = {
+            ...finalResolvedState,
+            animations: current.animations || {},
+            isAnimating: false,
+            enemyPlayedCard: null,
+          };
+          if (gameMode === 'online' && isPlayer) {
+            syncDB(finalState);
+          }
+          return finalState;
+        });
+
+        if (forceTurnEnd) {
+          if (isPlayer) endTurnPlayer();
+          else startTurn(true);
+        }
+      }, totalDelay);
+    }, 260);
   };
 
   const playCardFromDiscard = (card: CardData) => {
@@ -492,29 +677,32 @@ export const useBattleLogic = ({
 
   const handleSpSkill = () => {
     if(!gameState.player.specialUsed && gameState.isPlayerTurn && !gameState.turnBanner) {
+        playSfx('sp');
         setGameState((prev: any) => {
             const newVoltage = Math.min(prev.player.maxVoltage, prev.player.currentVoltage + 4);
             const newState = {
                 ...prev,
                 player: { ...prev.player, currentVoltage: newVoltage, specialUsed: true }
             };
-            if (gameMode === 'online') syncDB(newState); // ★ DB保存を委託
+            if (gameMode === 'online') syncDB(newState);
             return newState;
         });
     }
   };
 
-  // ★ フェーズ4：サレンダー（降参）処理
-  const handleSurrender = () => {
-    // 誤操作防止の確認ダイアログ
-    if (window.confirm("本当に降参しますか？")) {
+  // サレンダー（降参）処理 — アクセシブルな確認ダイアログを使用
+  const handleSurrender = async () => {
+    const accepted = await confirm({
+      title: 'バトルから降参しますか？',
+      message: '降参するとこの対戦は敗北として記録されます。',
+      confirmLabel: '降参する',
+      cancelLabel: '続ける',
+      destructive: true,
+    });
+    if (accepted) {
       setGameState((prev: any) => {
         if (!prev || prev.battleResult) return prev;
-        
-        // 自分の敗北（LOSE）として状態を更新
         const finalState = { ...prev, battleResult: 'LOSE' };
-        
-        // オンライン対戦ならDBに即同期（相手画面では反転してWINになる）
         if (gameMode === 'online') {
           syncDB(finalState);
         }

@@ -1,8 +1,8 @@
 // src/components/ui/CardPreviewModal.tsx
-import React from 'react';
-import { Shield, Zap, HeartPulse, Swords } from 'lucide-react';
-import { getCalculatedCost } from '../../utils/battleEngine';
-import { getCardBackground } from './Card';
+import React, { useEffect } from 'react';
+import { Shield, Zap, HeartPulse, Swords, Play, X } from 'lucide-react';
+import { canPlayCard, getCalculatedCost } from '../../utils/battleEngine';
+import { getUnitThemeClass } from './Card';
 import { GameState, CardData } from '../../types';
 
 interface CardPreviewModalProps {
@@ -12,40 +12,112 @@ interface CardPreviewModalProps {
   setSelectedCard: (card: CardData | null) => void;
 }
 
-export const CardPreviewModal: React.FC<CardPreviewModalProps> = ({ selectedCard, gameState, playCard, setSelectedCard }) => {
+export const CardPreviewModal: React.FC<CardPreviewModalProps> = ({
+  selectedCard,
+  gameState,
+  playCard,
+  setSelectedCard,
+}) => {
+  useEffect(() => {
+    if (!selectedCard) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setSelectedCard(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [selectedCard, setSelectedCard]);
+
   if (!selectedCard) return null;
 
   const calcCost = getCalculatedCost(selectedCard, gameState.player);
-  
-  // ★ 修正: !(selectedCard as any)._isPreviewOnly を追加。
-  // プレビュー専用フラグがない（＝手札からのクリック）時のみ canPlay が true になります。
-  const canPlay = !(selectedCard as any)._isPreviewOnly && gameState.isPlayerTurn && gameState.player.currentVoltage >= (calcCost as number) && !gameState.turnBanner && !gameState.isCoinFlipPhase && !gameState.isAnimating;
+  const playCheck = canPlayCard(selectedCard, gameState.player);
+  const isTurnReady =
+    !selectedCard._isPreviewOnly &&
+    gameState.isPlayerTurn &&
+    !gameState.turnBanner &&
+    !gameState.isCoinFlipPhase &&
+    !gameState.isAnimating;
+  const canPlay = isTurnReady && playCheck.playable;
 
   return (
-    <div className="card-preview-overlay" onClick={() => setSelectedCard(null)}>
-      <div className="card-preview" style={{ background: getCardBackground(selectedCard.歌唱) }} onClick={e => e.stopPropagation()}>
-        <div className="card-cost" style={{top:'-12px', left:'-12px', width:'44px', height:'44px', fontSize:'1.4rem'}}>{calcCost}</div>
-        <div className="card-title" style={{fontSize:'1.4rem'}}>{selectedCard.曲名}</div>
-        <div className="card-tags" style={{fontSize:'0.85rem'}}>
+    <div
+      className="card-preview-overlay"
+      role="dialog"
+      aria-modal="true"
+      aria-label={selectedCard.曲名}
+      onClick={() => setSelectedCard(null)}
+    >
+      <div
+        className={`card-preview ${getUnitThemeClass(selectedCard.歌唱)}`}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="card-preview-cost">{calcCost}</div>
+        <h3 className="card-preview-title">{selectedCard.曲名}</h3>
+        <div className="card-preview-tags">
           <span>{selectedCard.歌唱}</span>
           <span>{selectedCard.センター}</span>
         </div>
-        <div className="card-stats" style={{fontSize:'0.95rem', padding:'8px'}}>
-          {/* ★ 絵文字を白抜きアイコン（Lucide-react）に変更 */}
-          {selectedCard.パワー && <span className="stat-item stat-power"><Swords size={16}/> {selectedCard.パワー}</span>}
-          {selectedCard.シールド && <span className="stat-item stat-shield"><Shield size={16}/> {selectedCard.シールド}</span>}
-          {selectedCard.ヒール && <span className="stat-item stat-heal"><HeartPulse size={16}/> {selectedCard.ヒール}</span>}
-          {selectedCard.ダメージ && <span className="stat-item stat-damage"><Zap size={16}/> {selectedCard.ダメージ}</span>}
+        <div className="card-preview-stats">
+          {selectedCard.パワー ? (
+            <span className="stat-item stat-power">
+              <Swords size={16} aria-hidden="true" />
+              {selectedCard.パワー}
+            </span>
+          ) : null}
+          {selectedCard.シールド ? (
+            <span className="stat-item stat-shield">
+              <Shield size={16} aria-hidden="true" />
+              {selectedCard.シールド}
+            </span>
+          ) : null}
+          {selectedCard.ヒール ? (
+            <span className="stat-item stat-heal">
+              <HeartPulse size={16} aria-hidden="true" />
+              {selectedCard.ヒール}
+            </span>
+          ) : null}
+          {selectedCard.ダメージ ? (
+            <span className="stat-item stat-damage">
+              <Zap size={16} aria-hidden="true" />
+              {selectedCard.ダメージ}
+            </span>
+          ) : null}
         </div>
-        <div className="card-effect" style={{fontSize:'1.15rem', padding:'12px'}}>
-          {selectedCard.効果1 && <div style={{marginBottom:'6px'}}>{selectedCard.効果1}</div>}
-          {selectedCard.効果2 && <div>{selectedCard.効果2}</div>}
-        </div>
-        <div style={{display:'flex', gap:'8px', marginTop:'10px'}}>
-          {canPlay && (
-            <button className="preview-play-btn" onClick={() => { playCard(selectedCard, true); setSelectedCard(null); }}>使用する</button>
+        <div className="card-preview-effect">
+          {selectedCard.効果1 && <div className="card-effect-line">{selectedCard.効果1}</div>}
+          {selectedCard.効果2 && <div className="card-effect-line">{selectedCard.効果2}</div>}
+          {!selectedCard.効果1 && !selectedCard.効果2 && (
+            <div className="card-effect-line">特殊効果なし</div>
           )}
-          <button className="preview-close-btn" onClick={() => setSelectedCard(null)}>閉じる</button>
+        </div>
+        {isTurnReady && !playCheck.playable && playCheck.reason && (
+          <div className="form-error" role="status">
+            <span>{playCheck.reason}</span>
+          </div>
+        )}
+        <div className="card-preview-actions">
+          {canPlay && (
+            <button
+              type="button"
+              className="btn btn-accent"
+              onClick={() => {
+                playCard(selectedCard, true);
+                setSelectedCard(null);
+              }}
+              autoFocus
+            >
+              <Play size={16} aria-hidden="true" />
+              <span>使用する</span>
+            </button>
+          )}
+          <button
+            type="button"
+            className="btn btn-outline"
+            onClick={() => setSelectedCard(null)}
+          >
+            <X size={16} aria-hidden="true" />
+            <span>閉じる</span>
+          </button>
         </div>
       </div>
     </div>
