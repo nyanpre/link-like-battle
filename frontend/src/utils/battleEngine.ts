@@ -17,7 +17,7 @@ export function getCalculatedCost(card: ActiveCardData, userState: PlayerState):
 
   if (userState.buffs.onyourmark102Active) {
     const centers = ["乙宗 梢", "夕霧 綴理", "藤島 慈"];
-    if (centers.includes(card.センター)) {
+    if (card.センター && centers.some((name) => card.センター.includes(name))) {
       cost -= 2;
     }
   }
@@ -502,26 +502,28 @@ const drawTargetMatch = effectText.match(/「(.+?)」をドローする/);
     applyDamage(target, 3, addEvent, 'sayaka', isPlayer);
   }
 
-  // Canonical effect resolution order: Attack > Heal > Shield > Voltage/Buff > Draw/Discard
+  // Canonical effect resolution order:
+  // Heal > Shield > Self-Damage > Attack > Voltage/Buff > Discard > Draw
   const eventPhaseOrder = (type: string): number => {
     switch (type) {
-      case 'damage':
-        return 0;
-      case 'damage_self':
-        return 1;
       case 'heal':
-        return 2;
+        return 0;
       case 'shield':
+        return 1;
+      case 'damage_self':
+        return 2;
+      case 'damage':
         return 3;
       case 'voltage':
       case 'sp_recover':
       case 'buff':
         return 4;
       case 'discard':
+        return 5;
       case 'draw':
       case 'overdraw':
       case 'discard_select':
-        return 5;
+        return 6;
       default:
         return 4;
     }

@@ -11,6 +11,8 @@ import {
   SkipForward,
   Bell,
   BellOff,
+  BookOpen,
+  Shuffle,
 } from 'lucide-react';
 import { useBGM } from '../../context/BGMContext';
 import { isValidYouTubeVideoId, sanitizeText } from '../../utils/security';
@@ -21,14 +23,23 @@ import {
   setSfxMuted,
   setSfxVolume,
 } from '../../utils/soundEffects';
+import { HowToPlayModal } from './HowToPlayModal';
 import type { YouTubeVideo } from '../../utils/youtube';
 
 const API_URL = 'https://nyanpre-hasu-song-quiz-api.hf.space/api/songs';
+
+function pickRandomVideo(vids: YouTubeVideo[], excludeVideoId?: string): YouTubeVideo {
+  if (vids.length <= 1) return vids[0];
+  const candidates = excludeVideoId ? vids.filter((v) => v.videoId !== excludeVideoId) : vids;
+  const pool = candidates.length > 0 ? candidates : vids;
+  return pool[Math.floor(Math.random() * pool.length)];
+}
 
 export const BGMController: React.FC = () => {
   const { isPlaying, setIsPlaying, currentVideo, setCurrentVideo, volume, setVolume } = useBGM();
   const [videos, setVideos] = useState<YouTubeVideo[]>([]);
   const [isExpanded, setIsExpanded] = useState(false);
+  const [showHowToPlay, setShowHowToPlay] = useState(false);
   const [isReady, setIsReady] = useState(false);
   const [sfxMutedState, setSfxMutedState] = useState<boolean>(() => isSfxMuted());
   const [sfxVolState, setSfxVolState] = useState<number>(() => getSfxVolume());
@@ -36,6 +47,7 @@ export const BGMController: React.FC = () => {
   const playerRef = useRef<any>(null);
   const videosRef = useRef<YouTubeVideo[]>([]);
   const currentVideoRef = useRef<YouTubeVideo | null>(null);
+  const historyRef = useRef<YouTubeVideo[]>([]);
 
   useEffect(() => {
     videosRef.current = videos;
@@ -44,7 +56,7 @@ export const BGMController: React.FC = () => {
     currentVideoRef.current = currentVideo;
   }, [currentVideo]);
 
-  // 1. Fetch curated song list with AbortController & schema validation
+  // 1. Fetch curated song list and pick a RANDOM initial song
   useEffect(() => {
     const controller = new AbortController();
     fetch(API_URL, { signal: controller.signal })
@@ -62,12 +74,12 @@ export const BGMController: React.FC = () => {
           .map((item) => ({
             videoId: item.videoId,
             title: sanitizeText(item.title, 120, 'Untitled'),
-            artist: sanitizeText(item.artist, 80, ''),
           }));
 
         if (validated.length > 0) {
           setVideos(validated);
-          setCurrentVideo(validated[0]);
+          const randomFirst = pickRandomVideo(validated);
+          setCurrentVideo(randomFirst);
         } else {
           setCurrentVideo({ videoId: '', title: 'プレイリストが空です' });
         }
@@ -81,19 +93,11 @@ export const BGMController: React.FC = () => {
     return () => controller.abort();
   }, [setCurrentVideo]);
 
-  const stepVideo = useCallback(
-    (delta: 1 | -1) => {
-      const vids = videosRef.current;
-      const curr = currentVideoRef.current;
-      if (vids.length === 0) return;
-
-      const currentIndex = vids.findIndex((v) => v.videoId === curr?.videoId);
-      const nextIndex = (currentIndex + delta + vids.length) % vids.length;
-      const nextVid = vids[nextIndex];
-      setCurrentVideo(nextVid);
-
-      if (playerRef.current && isValidYouTubeVideoId(nextVid.videoId)) {
-        playerRef.current.loadVideoById(nextVid.videoId);
+  const loadAndPlay = useCallback(
+    (target: YouTubeVideo) => {
+      setCurrentVideo(target);
+      if (playerRef.current && isValidYouTubeVideoId(target.videoId)) {
+        playerRef.current.loadVideoById(target.videoId);
         playerRef.current.playVideo();
         setIsPlaying(true);
       }
@@ -101,10 +105,29 @@ export const BGMController: React.FC = () => {
     [setCurrentVideo, setIsPlaying]
   );
 
-  const playNextVideo = useCallback(() => stepVideo(1), [stepVideo]);
-  const playPrevVideo = useCallback(() => stepVideo(-1), [stepVideo]);
+  // Random next track (with history stack for previous button)
+  const playNextRandomVideo = useCallback(() => {
+    const vids = videosRef.current;
+    const curr = currentVideoRef.current;
+    if (vids.length === 0) return;
 
-  // 2. Initialize YouTube IFrame API once first valid video arrives
+    if (curr && isValidYouTubeVideoId(curr.videoId)) {
+      historyRef.current = [...historyRef.current.slice(-19), curr];
+    }
+    const nextVid = pickRandomVideo(vids, curr?.videoId);
+    loadAndPlay(nextVid);
+  }, [loadAndPlay]);
+
+  const playPrevVideo = useCallback(() => {
+    const prev = historyRef.current.pop();
+    if (prev) {
+      loadAndPlay(prev);
+      return;
+    }
+    playNextRandomVideo();
+  }, [loadAndPlay, playNextRandomVideo]);
+
+  // 2. Initialize YouTube IFrame API once first valid random video arrives
   useEffect(() => {
     if (!currentVideo || !isValidYouTubeVideoId(currentVideo.videoId) || playerRef.current) return;
 
@@ -138,11 +161,11 @@ export const BGMController: React.FC = () => {
           onStateChange: (event: any) => {
             if (event.data === 1) setIsPlaying(true);
             else if (event.data === 2) setIsPlaying(false);
-            else if (event.data === 0) playNextVideo();
+            else if (event.data === 0) playNextRandomVideo();
           },
           onError: (event: any) => {
             console.warn('BGM playback error:', event.data, currentVideoRef.current?.title);
-            playNextVideo();
+            playNextRandomVideo();
           },
         },
       });
@@ -153,7 +176,7 @@ export const BGMController: React.FC = () => {
     } else {
       (window as any).onYouTubeIframeAPIReady = initPlayer;
     }
-  }, [currentVideo, playNextVideo, setIsPlaying, volume]);
+  }, [currentVideo, playNextRandomVideo, setIsPlaying, volume]);
 
   // Destroy player on unmount
   useEffect(() => {
@@ -183,12 +206,10 @@ export const BGMController: React.FC = () => {
 
   const handleSelectVideo = (vid: YouTubeVideo) => {
     if (!isValidYouTubeVideoId(vid.videoId)) return;
-    setCurrentVideo(vid);
-    if (playerRef.current) {
-      playerRef.current.loadVideoById(vid.videoId);
-      playerRef.current.playVideo();
-      setIsPlaying(true);
+    if (currentVideoRef.current && isValidYouTubeVideoId(currentVideoRef.current.videoId)) {
+      historyRef.current = [...historyRef.current.slice(-19), currentVideoRef.current];
     }
+    loadAndPlay(vid);
   };
 
   const handleToggleSfxMute = () => {
@@ -213,6 +234,9 @@ export const BGMController: React.FC = () => {
         <div id="bgm-yt-player" />
       </div>
 
+      {/* Global How-to-Play Modal accessible from any screen */}
+      <HowToPlayModal isOpen={showHowToPlay} onClose={() => setShowHowToPlay(false)} />
+
       <div className="bgm-dock">
         {isExpanded && (
           <div className="bgm-panel" role="region" aria-label="BGM・効果音プレイヤー">
@@ -220,6 +244,10 @@ export const BGMController: React.FC = () => {
               <div className="bgm-panel-title">
                 <Music size={15} aria-hidden="true" />
                 <span>BGM / 効果音</span>
+                <span className="bgm-shuffle-badge" title="ランダム再生中">
+                  <Shuffle size={11} aria-hidden="true" />
+                  <span>ランダム</span>
+                </span>
               </div>
               <button
                 type="button"
@@ -264,10 +292,10 @@ export const BGMController: React.FC = () => {
                 type="button"
                 className="btn btn-ghost btn-icon"
                 style={{ minWidth: '28px', minHeight: '28px', padding: '4px' }}
-                onClick={playNextVideo}
+                onClick={playNextRandomVideo}
                 disabled={!isReady || videos.length <= 1}
-                aria-label="次の曲へスキップ"
-                title="次の曲へ"
+                aria-label="次の曲へ（ランダム）"
+                title="次の曲へ（ランダム）"
               >
                 <SkipForward size={15} aria-hidden="true" />
               </button>
@@ -337,7 +365,6 @@ export const BGMController: React.FC = () => {
                     onClick={() => handleSelectVideo(vid)}
                   >
                     <div className="bgm-track-name">{vid.title}</div>
-                    {vid.artist && <div className="bgm-track-artist">{vid.artist}</div>}
                   </button>
                 );
               })}
@@ -348,17 +375,32 @@ export const BGMController: React.FC = () => {
           </div>
         )}
 
-        {!isExpanded && (
+        {/* Always-accessible Bottom-Left Floating Action Icons (BGM + How-to-Play) */}
+        <div className="global-dock-buttons">
           <button
             type="button"
             className={`bgm-fab ${isPlaying ? 'is-playing' : ''}`}
-            onClick={() => setIsExpanded(true)}
+            onClick={() => setIsExpanded((prev) => !prev)}
             aria-label="BGM・効果音設定を開く"
             title="BGM・効果音設定"
+            aria-expanded={isExpanded}
           >
-            <Music size={18} aria-hidden="true" />
+            <Music size={20} strokeWidth={2.2} className="bgm-fab-icon" aria-hidden="true" />
           </button>
-        )}
+
+          <button
+            type="button"
+            className="guide-fab"
+            onClick={() => {
+              setIsExpanded(false);
+              setShowHowToPlay(true);
+            }}
+            aria-label="遊び方ガイドを開く"
+            title="遊び方ガイド"
+          >
+            <BookOpen size={19} strokeWidth={2.2} aria-hidden="true" />
+          </button>
+        </div>
       </div>
     </>
   );

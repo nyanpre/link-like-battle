@@ -412,81 +412,35 @@ export const useBattleLogic = ({
 
         const { newState: finalResolvedState, events } = applyCardEffects(prevState, card, isPlayer);
 
-        const attackEvents = events.filter((ev: any) => ev.type === 'damage' || ev.type === 'damage_self');
         const healEvents = events.filter((ev: any) => ev.type === 'heal');
         const shieldEvents = events.filter((ev: any) => ev.type === 'shield');
+        const selfDmgEvents = events.filter((ev: any) => ev.type === 'damage_self');
+        const attackEvents = events.filter((ev: any) => ev.type === 'damage');
         const voltageEvents = events.filter((ev: any) => ev.type === 'voltage');
-        const drawDiscardEvents = events.filter(
+        const discardEvents = events.filter((ev: any) => ev.type === 'discard');
+        const drawEvents = events.filter(
           (ev: any) =>
-            ev.type === 'draw' ||
-            ev.type === 'overdraw' ||
-            ev.type === 'discard' ||
-            ev.type === 'discard_select'
+            ev.type === 'draw' || ev.type === 'overdraw' || ev.type === 'discard_select'
         );
 
-        const phases: Array<{ kind: 'attack' | 'heal' | 'shield' | 'voltage' | 'draw'; items: any[] }> = [];
-        if (attackEvents.length > 0) phases.push({ kind: 'attack', items: attackEvents });
+        type PhaseKind = 'heal' | 'shield' | 'damage_self' | 'attack' | 'voltage' | 'discard' | 'draw';
+        const phases: Array<{ kind: PhaseKind; items: any[] }> = [];
         if (healEvents.length > 0) phases.push({ kind: 'heal', items: healEvents });
         if (shieldEvents.length > 0) phases.push({ kind: 'shield', items: shieldEvents });
+        if (selfDmgEvents.length > 0) phases.push({ kind: 'damage_self', items: selfDmgEvents });
+        if (attackEvents.length > 0) phases.push({ kind: 'attack', items: attackEvents });
         if (voltageEvents.length > 0) phases.push({ kind: 'voltage', items: voltageEvents });
-        if (drawDiscardEvents.length > 0) phases.push({ kind: 'draw', items: drawDiscardEvents });
+        if (discardEvents.length > 0) phases.push({ kind: 'discard', items: discardEvents });
+        if (drawEvents.length > 0) phases.push({ kind: 'draw', items: drawEvents });
 
-        const PHASE_INTERVAL_MS = 620;
-        // If only draw/discard exists, add a brief beat so draw never feels instantaneous
+        const PHASE_INTERVAL_MS = 580;
         const initialDelayMs = phases.length === 1 && phases[0].kind === 'draw' ? 420 : 0;
 
         phases.forEach((phase, phaseIdx) => {
           const phaseDelay = initialDelayMs + phaseIdx * PHASE_INTERVAL_MS;
 
           setTimeout(() => {
-            if (phase.kind === 'attack') {
-              const hasEnemyDmg = phase.items.some((ev: any) => ev.type === 'damage');
-              const hasSelfDmg = phase.items.some((ev: any) => ev.type === 'damage_self');
-              if (hasEnemyDmg) playSfx('attack');
-              else if (hasSelfDmg) playSfx('damageSelf');
-
-              setGameState((cur: any) => {
-                if (!cur) return cur;
-                const next = {
-                  ...cur,
-                  player: { ...cur.player },
-                  enemy: { ...cur.enemy },
-                };
-                phase.items.forEach((ev: any) => {
-                  if (ev.type === 'damage') {
-                    const targetKey = ev.data.target === 'player' ? 'player' : 'enemy';
-                    const rawDmg = Number(ev.data.originalValue ?? ev.data.value) || 0;
-                    const blocked = Math.min(next[targetKey].shield, rawDmg);
-                    next[targetKey].shield -= blocked;
-                    const hpLoss = Number(ev.data.value) || 0;
-                    next[targetKey].hp = Math.max(0, next[targetKey].hp - hpLoss);
-                  } else if (ev.type === 'damage_self') {
-                    const actorKey = isPlayer ? 'player' : 'enemy';
-                    const selfLoss = Number(ev.data.value) || 0;
-                    next[actorKey].hp = Math.max(0, next[actorKey].hp - selfLoss);
-                  }
-                });
-                return next;
-              });
-
-              phase.items.forEach((ev: any, idx: number) => {
-                const offsetX = 36 + (idx % 3) * 56;
-                const offsetY = (idx % 3) * 34;
-                if (ev.type === 'damage') {
-                  const isTargetPlayer = ev.data.target === 'player';
-                  const baseY = isTargetPlayer ? window.innerHeight - 170 : 120;
-                  const shown = ev.data.value > 0 ? `-${ev.data.value}` : 'BLOCK';
-                  addDamageText(offsetX, baseY - offsetY, shown, '#B91C1C', 'damage-text', 'damage');
-                  triggerAnimation(isTargetPlayer ? 'player' : 'enemy', 'Shake');
-                  triggerAnimation(isTargetPlayer ? 'player' : 'enemy', 'Damage');
-                } else if (ev.type === 'damage_self') {
-                  const baseY = isPlayer ? window.innerHeight - 170 : 120;
-                  addDamageText(offsetX, baseY - offsetY, `-${ev.data.value}`, '#7E22CE', 'damage-text', 'damage_self');
-                  triggerAnimation(isPlayer ? 'player' : 'enemy', 'Shake');
-                  triggerAnimation(isPlayer ? 'player' : 'enemy', 'Damage');
-                }
-              });
-            } else if (phase.kind === 'heal') {
+            if (phase.kind === 'heal') {
               playSfx('heal');
               const totalHeal = phase.items.reduce((sum: number, ev: any) => sum + (Number(ev.data.value) || 0), 0);
               setGameState((cur: any) => {
@@ -520,6 +474,54 @@ export const useBattleLogic = ({
               const baseY = isPlayer ? window.innerHeight - 170 : 120;
               addDamageText(56, baseY, `+${totalShield}`, '#1D4ED8', 'shield-text', 'shield');
               triggerAnimation(isPlayer ? 'player' : 'enemy', 'Shield');
+            } else if (phase.kind === 'damage_self') {
+              playSfx('damageSelf');
+              const totalSelfDmg = phase.items.reduce((sum: number, ev: any) => sum + (Number(ev.data.value) || 0), 0);
+              setGameState((cur: any) => {
+                if (!cur) return cur;
+                const actorKey = isPlayer ? 'player' : 'enemy';
+                return {
+                  ...cur,
+                  [actorKey]: {
+                    ...cur[actorKey],
+                    hp: Math.max(0, cur[actorKey].hp - totalSelfDmg),
+                  },
+                };
+              });
+              const baseY = isPlayer ? window.innerHeight - 170 : 120;
+              addDamageText(44, baseY, `-${totalSelfDmg}`, '#7E22CE', 'damage-text', 'damage_self');
+              triggerAnimation(isPlayer ? 'player' : 'enemy', 'Shake');
+              triggerAnimation(isPlayer ? 'player' : 'enemy', 'Damage');
+            } else if (phase.kind === 'attack') {
+              playSfx('attack');
+              setGameState((cur: any) => {
+                if (!cur) return cur;
+                const next = {
+                  ...cur,
+                  player: { ...cur.player },
+                  enemy: { ...cur.enemy },
+                };
+                phase.items.forEach((ev: any) => {
+                  const targetKey = ev.data.target === 'player' ? 'player' : 'enemy';
+                  const rawDmg = Number(ev.data.originalValue ?? ev.data.value) || 0;
+                  const blocked = Math.min(next[targetKey].shield, rawDmg);
+                  next[targetKey].shield -= blocked;
+                  const hpLoss = Number(ev.data.value) || 0;
+                  next[targetKey].hp = Math.max(0, next[targetKey].hp - hpLoss);
+                });
+                return next;
+              });
+
+              phase.items.forEach((ev: any, idx: number) => {
+                const offsetX = 36 + (idx % 3) * 56;
+                const offsetY = (idx % 3) * 34;
+                const isTargetPlayer = ev.data.target === 'player';
+                const baseY = isTargetPlayer ? window.innerHeight - 170 : 120;
+                const shown = ev.data.value > 0 ? `-${ev.data.value}` : 'BLOCK';
+                addDamageText(offsetX, baseY - offsetY, shown, '#B91C1C', 'damage-text', 'damage');
+                triggerAnimation(isTargetPlayer ? 'player' : 'enemy', 'Shake');
+                triggerAnimation(isTargetPlayer ? 'player' : 'enemy', 'Damage');
+              });
             } else if (phase.kind === 'voltage') {
               playSfx('voltage');
               const totalVoltage = phase.items.reduce((sum: number, ev: any) => sum + (Number(ev.data.value) || 0), 0);
@@ -537,9 +539,29 @@ export const useBattleLogic = ({
               const baseY = isPlayer ? window.innerHeight - 170 : 120;
               addDamageText(64, baseY, `+${totalVoltage}`, '#B45309', 'voltage-text', 'voltage');
               triggerAnimation(isPlayer ? 'player' : 'enemy', 'Voltage');
+            } else if (phase.kind === 'discard') {
+              playSfx('cardPlay');
+              const discardedIds = new Set(phase.items.map((ev: any) => ev.data?.card?.id).filter(Boolean));
+              setGameState((cur: any) => {
+                if (!cur) return cur;
+                const actorKey = isPlayer ? 'player' : 'enemy';
+                const remainingHand = cur[actorKey].hand.filter((c: any) => !discardedIds.has(c.id));
+                const addedDiscards = phase.items.map((ev: any) => ev.data?.card).filter(Boolean);
+                return {
+                  ...cur,
+                  [actorKey]: {
+                    ...cur[actorKey],
+                    hand: remainingHand,
+                    discard: [...cur[actorKey].discard, ...addedDiscards],
+                  },
+                };
+              });
+              phase.items.forEach((ev: any) => {
+                if (ev.data?.card) triggerOverdrawAnim(ev.data.card, isPlayer);
+              });
             } else if (phase.kind === 'draw') {
               playSfx('draw');
-              // Commit drawn/discarded hand & deck ONLY in the final Draw phase
+              // Commit drawn hand & deck ONLY in the final Draw phase
               setGameState((cur: any) => {
                 if (!cur) return cur;
                 return {
@@ -569,7 +591,7 @@ export const useBattleLogic = ({
                 addDrawEffect(window.innerWidth / 2 - 55, baseY, `Draw ${drawCount}`);
               }
               phase.items.forEach((ev: any) => {
-                if ((ev.type === 'discard' || ev.type === 'overdraw') && ev.data.card) {
+                if (ev.type === 'overdraw' && ev.data.card) {
                   triggerOverdrawAnim(ev.data.card, isPlayer);
                 }
                 if (ev.type === 'discard_select' && isPlayer) {

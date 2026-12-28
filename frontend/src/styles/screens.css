@@ -824,7 +824,7 @@
 .pool-grid {
   flex: 1;
   overflow-y: auto;
-  padding: var(--space-2);
+  padding: var(--space-2) var(--space-2) 60px;
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(156px, 1fr));
   gap: var(--space-2);

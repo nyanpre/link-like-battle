@@ -529,45 +529,91 @@
 
 .bgm-dock {
   position: fixed;
-  bottom: var(--safe-bottom);
-  left: var(--safe-left);
+  bottom: max(10px, env(safe-area-inset-bottom));
+  left: max(10px, env(safe-area-inset-left));
   z-index: 9600;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
 }
 
-.bgm-fab {
-  width: 40px;
-  height: 40px;
+.global-dock-buttons {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.bgm-fab,
+.guide-fab {
+  width: 44px;
+  height: 44px;
   border-radius: 50%;
-  border: 1.5px solid var(--border-strong);
-  background: var(--card);
-  color: var(--foreground);
-  box-shadow: var(--shadow-md);
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  padding: 0;
   cursor: pointer;
+  box-shadow: var(--shadow-md);
   transition: transform var(--dur-fast) var(--ease-out),
     background-color var(--dur-fast) var(--ease-out),
-    border-color var(--dur-fast) var(--ease-out);
+    border-color var(--dur-fast) var(--ease-out),
+    box-shadow var(--dur-fast) var(--ease-out);
+}
+
+/* Prominent Music Button */
+.bgm-fab {
+  background: var(--primary);
+  color: var(--primary-foreground);
+  border: 2px solid #FFFFFF;
 }
 
 .bgm-fab:hover {
-  transform: scale(1.06);
-  border-color: var(--accent);
+  transform: scale(1.07);
+  background: var(--primary-hover);
+  box-shadow: var(--shadow-lg);
 }
 
 .bgm-fab.is-playing {
   background: var(--accent);
   color: var(--accent-foreground);
-  border-color: var(--accent);
+  border-color: #FFFFFF;
+  box-shadow: 0 0 0 3px var(--accent-soft), var(--shadow-md);
+}
+
+/* Optical centering for Lucide Music glyph (its note stems lean slightly right) */
+.bgm-fab-icon {
+  display: block;
+  transform: translateX(-1px);
+}
+
+/* Always-accessible How-to-Play Icon Button */
+.guide-fab {
+  background: var(--secondary);
+  color: var(--secondary-foreground);
+  border: 2px solid #FFFFFF;
+}
+
+.guide-fab:hover {
+  transform: scale(1.07);
+  background: var(--secondary-hover);
+  box-shadow: var(--shadow-lg);
+}
+
+.bgm-shuffle-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 6px;
+  border-radius: var(--radius-round);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 0.65rem;
+  font-weight: 700;
 }
 
 .bgm-panel {
   width: min(312px, calc(100vw - 24px));
-  max-height: calc(100dvh - 24px);
+  max-height: calc(100dvh - 70px);
   display: flex;
   flex-direction: column;
   background: var(--popover);

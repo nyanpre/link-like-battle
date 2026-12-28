@@ -88,7 +88,8 @@ function playTone(
   duration: number,
   type: OscillatorType,
   gainPeak: number,
-  startOffset = 0
+  startOffset = 0,
+  attackTime = 0.012
 ) {
   const now = ctx.currentTime + startOffset;
   const osc = ctx.createOscillator();
@@ -100,7 +101,7 @@ function playTone(
   }
 
   gain.gain.setValueAtTime(0.0001, now);
-  gain.gain.linearRampToValueAtTime(gainPeak * sfxVolume, now + 0.012);
+  gain.gain.linearRampToValueAtTime(gainPeak * sfxVolume, now + attackTime);
   gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
 
   osc.connect(gain);
@@ -196,9 +197,11 @@ export function playSfx(name: SfxName): void {
         break;
 
       case 'turn':
-        // Soft double marimba tick
-        playTone(ctx, 493.88, 493.88, 0.09, 'sine', 0.18, 0);
-        playTone(ctx, 659.25, 659.25, 0.14, 'sine', 0.2, 0.075);
+        // Warm, soft-attack shimmering pad swell that gently fades out (じゅわっとフェードアウト)
+        playTone(ctx, 392.0, 392.0, 0.72, 'sine', 0.16, 0, 0.06);
+        playTone(ctx, 587.33, 587.33, 0.78, 'sine', 0.14, 0.02, 0.07);
+        playTone(ctx, 783.99, 783.99, 0.84, 'triangle', 0.09, 0.04, 0.08);
+        playTone(ctx, 1174.66, 1174.66, 0.65, 'sine', 0.06, 0.06, 0.09);
         break;
 
       case 'draw':

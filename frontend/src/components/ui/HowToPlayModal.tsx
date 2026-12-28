@@ -2,10 +2,9 @@
 import React, { useEffect } from 'react';
 import {
   BookOpen,
-  Flame,
   HeartPulse,
   Layers,
-  Repeat,
+  Play,
   Shield,
   Sparkles,
   Swords,
@@ -145,13 +144,13 @@ export const HowToPlayModal: React.FC<HowToPlayModalProps> = ({ isOpen, onClose 
 
             <section className="guide-block">
               <h3 className="guide-block-title">
-                <Flame size={17} color="var(--warning)" aria-hidden="true" />
+                <Sparkles size={17} color="var(--stat-voltage)" aria-hidden="true" />
                 <span>条件で発動するトリガー効果</span>
               </h3>
               <div className="guide-trigger-list">
                 <div className="guide-trigger-item">
                   <div className="guide-trigger-head">
-                    <Sparkles size={15} color="var(--warning)" aria-hidden="true" />
+                    <Sparkles size={15} color="var(--stat-voltage)" aria-hidden="true" />
                     <span>ボルテージ数トリガー</span>
                   </div>
                   <p className="guide-effect-desc">現在のボルテージが指定値以上のときに追加効果が発動します。</p>
@@ -161,7 +160,7 @@ export const HowToPlayModal: React.FC<HowToPlayModalProps> = ({ isOpen, onClose 
                 </div>
                 <div className="guide-trigger-item">
                   <div className="guide-trigger-head">
-                    <Repeat size={15} color="var(--accent)" aria-hidden="true" />
+                    <Play size={15} color="var(--accent)" aria-hidden="true" />
                     <span>行動回数トリガー</span>
                   </div>
                   <p className="guide-effect-desc">そのターンにプレイしたカード枚数に応じてコスト軽減や追加効果が発動します。</p>
