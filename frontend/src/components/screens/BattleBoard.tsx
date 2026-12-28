@@ -2,12 +2,12 @@
 import React, { useEffect } from 'react';
 import {
   Flag,
+  Flame,
   HeartPulse,
   Layers,
   Moon,
   Shield,
   Smartphone,
-  Sparkles,
   Sun,
   Swords,
   X,
@@ -64,7 +64,7 @@ interface BattleBoardProps {
 function renderFloatingIcon(kind?: FloatingEffectKind) {
   switch (kind) {
     case 'voltage':
-      return <Sparkles size={18} aria-hidden="true" />;
+      return <Flame size={18} aria-hidden="true" />;
     case 'shield':
       return <Shield size={18} aria-hidden="true" />;
     case 'heal':

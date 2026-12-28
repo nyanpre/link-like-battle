@@ -2,11 +2,11 @@
 import React, { useEffect } from 'react';
 import {
   BookOpen,
+  Flame,
   HeartPulse,
   Layers,
   Play,
   Shield,
-  Sparkles,
   Swords,
   X,
   Zap,
@@ -94,7 +94,7 @@ export const HowToPlayModal: React.FC<HowToPlayModalProps> = ({ isOpen, onClose 
 
             <section className="guide-block">
               <h3 className="guide-block-title">
-                <Sparkles size={17} color="var(--secondary)" aria-hidden="true" />
+                <Flame size={17} color="var(--stat-voltage)" aria-hidden="true" />
                 <span>ボルテージとSPスキル</span>
               </h3>
               <p className="guide-text">
@@ -144,13 +144,13 @@ export const HowToPlayModal: React.FC<HowToPlayModalProps> = ({ isOpen, onClose 
 
             <section className="guide-block">
               <h3 className="guide-block-title">
-                <Sparkles size={17} color="var(--stat-voltage)" aria-hidden="true" />
+                <Flame size={17} color="var(--stat-voltage)" aria-hidden="true" />
                 <span>条件で発動するトリガー効果</span>
               </h3>
               <div className="guide-trigger-list">
                 <div className="guide-trigger-item">
                   <div className="guide-trigger-head">
-                    <Sparkles size={15} color="var(--stat-voltage)" aria-hidden="true" />
+                    <Flame size={15} color="var(--stat-voltage)" aria-hidden="true" />
                     <span>ボルテージ数トリガー</span>
                   </div>
                   <p className="guide-effect-desc">現在のボルテージが指定値以上のときに追加効果が発動します。</p>

@@ -180,6 +180,9 @@ export const useBattleLogic = ({
           doubleThisCard: false,
           kozueDrawActive: false,
           sayakaDmgActive: false,
+          sayakaDmgValue: 0,
+          meguVoltageActive: false,
+          shieldOnPlayActive: false,
           doubleNextEffect: false,
           onyourmark102Active: false,
           yupYupYupActive: false,
@@ -207,6 +210,9 @@ export const useBattleLogic = ({
           doubleThisCard: false,
           kozueDrawActive: false,
           sayakaDmgActive: false,
+          sayakaDmgValue: 0,
+          meguVoltageActive: false,
+          shieldOnPlayActive: false,
           doubleNextEffect: false,
           onyourmark102Active: false,
           yupYupYupActive: false,
@@ -268,16 +274,21 @@ export const useBattleLogic = ({
       const queued = prev.player.buffs.queuedEndTurnEffects;
       if (!queued || queued.length === 0) return prev;
       
+      const lastCardId = prev.setlist?.[prev.setlist.length - 1]?.card?.id;
       const newPlayer = { ...prev.player, deck: [...prev.player.deck], hand: [...prev.player.hand], discard: [...prev.player.discard], buffs: { ...prev.player.buffs, queuedEndTurnEffects: [] } };
       
       queued.forEach((effect: any) => {
+        // Enforce 「このターンの最後に使用した時」 (e.g., Colorfulness)
+        if (effect.isLast && effect.cardId && lastCardId !== effect.cardId) {
+          return;
+        }
         if (effect.type === 'draw_voltage') {
           for (let i = 0; i < newPlayer.currentVoltage; i++) { 
             const res = engineDrawCard(newPlayer); 
             if (res.overdrawn && res.card) setTimeout(() => triggerOverdrawAnim(res.card as CardData, true), i * 200);
           }
         } else if (effect.type === 'draw_specific' && effect.name) {
-          // Draw ONLY from deck (山札). Never pull back from discard (prevents infinite draw).
+          // Draw ONLY from deck (山札). If missing from deck, draw simply does not happen.
           const idx = newPlayer.deck.findIndex((c: any) => c.曲名 === effect.name);
           if (idx !== -1) {
             const [found] = newPlayer.deck.splice(idx, 1);
@@ -342,16 +353,19 @@ export const useBattleLogic = ({
         const queued = prev.enemy.buffs.queuedEndTurnEffects;
         if (!queued || queued.length === 0) return prev;
         
+        const lastCardId = prev.setlist?.[prev.setlist.length - 1]?.card?.id;
         const newEnemy = { ...prev.enemy, deck: [...prev.enemy.deck], hand: [...prev.enemy.hand], discard: [...prev.enemy.discard], buffs: { ...prev.enemy.buffs, queuedEndTurnEffects: [] } };
         
         queued.forEach((effect: any) => {
+          if (effect.isLast && effect.cardId && lastCardId !== effect.cardId) {
+            return;
+          }
           if (effect.type === 'draw_voltage') {
             for (let i = 0; i < newEnemy.currentVoltage; i++) { 
                const res = engineDrawCard(newEnemy);
                if (res.overdrawn && res.card) setTimeout(() => triggerOverdrawAnim(res.card as CardData, false), i * 300);
             }
           } else if (effect.type === 'draw_specific' && effect.name) {
-            // Draw ONLY from deck (山札). Never pull back from discard.
             const idx = newEnemy.deck.findIndex((c: any) => c.曲名 === effect.name);
             if (idx !== -1) {
               const [found] = newEnemy.deck.splice(idx, 1);

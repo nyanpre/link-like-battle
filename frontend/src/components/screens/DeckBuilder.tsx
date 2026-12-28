@@ -3,6 +3,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
   ArrowLeft,
+  Download,
   HeartPulse,
   Minus,
   Moon,
@@ -11,7 +12,6 @@ import {
   Search,
   Shield,
   Smartphone,
-  Sparkles,
   Sun,
   Swords,
   Trash2,
@@ -303,7 +303,7 @@ export const DeckBuilder: React.FC<DeckBuilderProps> = ({
 
               <div className="deck-header-right">
                 <button type="button" className="btn btn-accent btn-sm" onClick={loadStarterDeck}>
-                  <Sparkles size={14} aria-hidden="true" />
+                  <Download size={14} aria-hidden="true" />
                   <span>スターター読込</span>
                 </button>
                 <button

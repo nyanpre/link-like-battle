@@ -82,7 +82,7 @@
 | **Shield（シールド）** | `Shield` | `#1D4ED8` | **6.70:1 (AA+)** |
 | **Heal（ヒール）** | `HeartPulse` | `#15803D` | **5.02:1 (AA)** |
 | **Damage（ダメージ）** | `Zap` | `#7E22CE` | **6.98:1 (AA+)** |
-| **Voltage（ボルテージ）** | `Flame` or `Sparkles` | `#B45309` | **5.02:1 (AA)** |
+| **Voltage（ボルテージ）** | `Flame` | `#B45309` | **5.02:1 (AA)** |
 
 ---
 
@@ -161,7 +161,7 @@
 - **絵文字禁止**: UI テキスト・フローティングダメージ/バフ表示・ボタンラベルに Unicode 絵文字（`⚡`, `🛡`, `❌`, `🔥` 等）を使用しない。
 - 標準マッピング:
   - Power: `Swords` / Shield: `Shield` / Heal: `HeartPulse` / Damage: `Zap`
-  - Voltage: `Sparkles` / Deck: `Layers` / Discard: `Archive` or `History`
+  - Voltage: `Flame` / Deck: `Layers` / Discard: `Archive` or `History`
   - Surrender: `Flag` / HowToPlay: `BookOpen` / Account: `User` / BGM: `Music`, `Volume2`, `VolumeX`, `SkipForward`
 
 ---
