@@ -411,14 +411,10 @@ function App() {
 
   return (
     <div className="app-wrapper">
-      {!authLoading && user ? (
-        <BGMProvider>
-          <BGMController />
-          {renderContent()}
-        </BGMProvider>
-      ) : (
-        renderContent()
-      )}
+      <BGMProvider>
+        <BGMController />
+        {renderContent()}
+      </BGMProvider>
     </div>
   );
 }

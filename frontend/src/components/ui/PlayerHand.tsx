@@ -2,7 +2,7 @@
 import React from 'react';
 import { Shield, Zap, HeartPulse, Swords } from 'lucide-react';
 import { getCalculatedCost } from '../../utils/battleEngine';
-import { getUnitThemeClass } from './Card';
+import { formatSingingLabel, getUnitThemeClass } from './Card';
 import { GameState, CardData } from '../../types';
 
 interface PlayerHandProps {
@@ -31,8 +31,8 @@ export const PlayerHand: React.FC<PlayerHandProps> = ({ gameState, setSelectedCa
           !isAnimating;
 
         const relativePos = idx - centerIdx;
-        const rotation = relativePos * 2.4;
-        const translateY = Math.pow(relativePos, 2) * 1.1;
+        const rotation = relativePos * 2.0;
+        const translateY = Math.pow(relativePos, 2) * 0.9;
         const unitClass = getUnitThemeClass(card.歌唱);
 
         return (
@@ -57,7 +57,7 @@ export const PlayerHand: React.FC<PlayerHandProps> = ({ gameState, setSelectedCa
             <div className="card-cost">{calcCost}</div>
             <div className="card-title">{card.曲名}</div>
             <div className="card-tags">
-              <span>{card.歌唱}</span>
+              <span>{formatSingingLabel(card.歌唱)}</span>
               <span>{card.センター}</span>
             </div>
             <div className="card-stats">

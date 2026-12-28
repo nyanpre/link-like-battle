@@ -502,5 +502,38 @@ const drawTargetMatch = effectText.match(/「(.+?)」をドローする/);
     applyDamage(target, 3, addEvent, 'sayaka', isPlayer);
   }
 
-  return { newState, events };
+  // Canonical effect resolution order: Attack > Heal > Shield > Voltage/Buff > Draw/Discard
+  const eventPhaseOrder = (type: string): number => {
+    switch (type) {
+      case 'damage':
+        return 0;
+      case 'damage_self':
+        return 1;
+      case 'heal':
+        return 2;
+      case 'shield':
+        return 3;
+      case 'voltage':
+      case 'sp_recover':
+      case 'buff':
+        return 4;
+      case 'discard':
+      case 'draw':
+      case 'overdraw':
+      case 'discard_select':
+        return 5;
+      default:
+        return 4;
+    }
+  };
+
+  const orderedEvents = events
+    .map((ev, index) => ({ ev, index }))
+    .sort((a, b) => {
+      const diff = eventPhaseOrder(a.ev.type) - eventPhaseOrder(b.ev.type);
+      return diff !== 0 ? diff : a.index - b.index;
+    })
+    .map((entry) => entry.ev);
+
+  return { newState, events: orderedEvents };
 }

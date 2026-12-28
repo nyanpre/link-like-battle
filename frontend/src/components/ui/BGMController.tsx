@@ -1,8 +1,26 @@
 // frontend/src/components/ui/BGMController.tsx
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { Play, Pause, Music, X, Volume2, VolumeX, SkipForward } from 'lucide-react';
+import {
+  Play,
+  Pause,
+  Music,
+  X,
+  Volume2,
+  VolumeX,
+  SkipBack,
+  SkipForward,
+  Bell,
+  BellOff,
+} from 'lucide-react';
 import { useBGM } from '../../context/BGMContext';
 import { isValidYouTubeVideoId, sanitizeText } from '../../utils/security';
+import {
+  getSfxVolume,
+  isSfxMuted,
+  playSfx,
+  setSfxMuted,
+  setSfxVolume,
+} from '../../utils/soundEffects';
 import type { YouTubeVideo } from '../../utils/youtube';
 
 const API_URL = 'https://nyanpre-hasu-song-quiz-api.hf.space/api/songs';
@@ -12,6 +30,8 @@ export const BGMController: React.FC = () => {
   const [videos, setVideos] = useState<YouTubeVideo[]>([]);
   const [isExpanded, setIsExpanded] = useState(false);
   const [isReady, setIsReady] = useState(false);
+  const [sfxMutedState, setSfxMutedState] = useState<boolean>(() => isSfxMuted());
+  const [sfxVolState, setSfxVolState] = useState<number>(() => getSfxVolume());
 
   const playerRef = useRef<any>(null);
   const videosRef = useRef<YouTubeVideo[]>([]);
@@ -61,22 +81,28 @@ export const BGMController: React.FC = () => {
     return () => controller.abort();
   }, [setCurrentVideo]);
 
-  const playNextVideo = useCallback(() => {
-    const vids = videosRef.current;
-    const curr = currentVideoRef.current;
-    if (vids.length === 0) return;
+  const stepVideo = useCallback(
+    (delta: 1 | -1) => {
+      const vids = videosRef.current;
+      const curr = currentVideoRef.current;
+      if (vids.length === 0) return;
 
-    const currentIndex = vids.findIndex((v) => v.videoId === curr?.videoId);
-    const nextIndex = (currentIndex + 1) % vids.length;
-    const nextVid = vids[nextIndex];
-    setCurrentVideo(nextVid);
+      const currentIndex = vids.findIndex((v) => v.videoId === curr?.videoId);
+      const nextIndex = (currentIndex + delta + vids.length) % vids.length;
+      const nextVid = vids[nextIndex];
+      setCurrentVideo(nextVid);
 
-    if (playerRef.current && isValidYouTubeVideoId(nextVid.videoId)) {
-      playerRef.current.loadVideoById(nextVid.videoId);
-      playerRef.current.playVideo();
-      setIsPlaying(true);
-    }
-  }, [setCurrentVideo, setIsPlaying]);
+      if (playerRef.current && isValidYouTubeVideoId(nextVid.videoId)) {
+        playerRef.current.loadVideoById(nextVid.videoId);
+        playerRef.current.playVideo();
+        setIsPlaying(true);
+      }
+    },
+    [setCurrentVideo, setIsPlaying]
+  );
+
+  const playNextVideo = useCallback(() => stepVideo(1), [stepVideo]);
+  const playPrevVideo = useCallback(() => stepVideo(-1), [stepVideo]);
 
   // 2. Initialize YouTube IFrame API once first valid video arrives
   useEffect(() => {
@@ -129,7 +155,7 @@ export const BGMController: React.FC = () => {
     }
   }, [currentVideo, playNextVideo, setIsPlaying, volume]);
 
-  // Destroy player on unmount to prevent resource leaks
+  // Destroy player on unmount
   useEffect(() => {
     return () => {
       if (playerRef.current && typeof playerRef.current.destroy === 'function') {
@@ -165,6 +191,22 @@ export const BGMController: React.FC = () => {
     }
   };
 
+  const handleToggleSfxMute = () => {
+    const next = !sfxMutedState;
+    setSfxMutedState(next);
+    setSfxMuted(next);
+    if (!next) playSfx('turn');
+  };
+
+  const handleSfxVolumeChange = (val: number) => {
+    setSfxVolState(val);
+    setSfxVolume(val);
+    if (val > 0 && sfxMutedState) {
+      setSfxMutedState(false);
+      setSfxMuted(false);
+    }
+  };
+
   return (
     <>
       <div className="bgm-hidden-host" aria-hidden="true">
@@ -173,18 +215,18 @@ export const BGMController: React.FC = () => {
 
       <div className="bgm-dock">
         {isExpanded && (
-          <div className="bgm-panel" role="region" aria-label="BGMプレイヤー">
+          <div className="bgm-panel" role="region" aria-label="BGM・効果音プレイヤー">
             <div className="bgm-panel-header">
               <div className="bgm-panel-title">
-                <Music size={16} aria-hidden="true" />
-                <span>蓮ノ空 BGM Player</span>
+                <Music size={15} aria-hidden="true" />
+                <span>BGM / 効果音</span>
               </div>
               <button
                 type="button"
                 className="btn btn-ghost btn-icon"
                 style={{ minWidth: '28px', minHeight: '28px', padding: '4px' }}
                 onClick={() => setIsExpanded(false)}
-                aria-label="BGMパネルを閉じる"
+                aria-label="オーディオパネルを閉じる"
               >
                 <X size={16} aria-hidden="true" />
               </button>
@@ -193,40 +235,55 @@ export const BGMController: React.FC = () => {
             <div className="bgm-now-playing">
               <button
                 type="button"
+                className="btn btn-ghost btn-icon"
+                style={{ minWidth: '28px', minHeight: '28px', padding: '4px' }}
+                onClick={playPrevVideo}
+                disabled={!isReady || videos.length <= 1}
+                aria-label="前の曲へ"
+                title="前の曲へ"
+              >
+                <SkipBack size={15} aria-hidden="true" />
+              </button>
+
+              <button
+                type="button"
                 className={`btn btn-icon ${isPlaying ? 'btn-destructive' : 'btn-accent'}`}
+                style={{ minWidth: '32px', minHeight: '32px', padding: '4px' }}
                 onClick={togglePlay}
                 disabled={!currentVideo || !currentVideo.videoId || !isReady}
                 aria-label={isPlaying ? 'BGMを一時停止' : 'BGMを再生'}
               >
                 {isPlaying ? (
-                  <Pause size={16} aria-hidden="true" />
+                  <Pause size={15} aria-hidden="true" />
                 ) : (
-                  <Play size={16} aria-hidden="true" />
+                  <Play size={15} aria-hidden="true" />
                 )}
               </button>
-
-              <div className="bgm-track-title">
-                {currentVideo ? (isReady ? currentVideo.title : 'Buffering...') : 'Loading...'}
-              </div>
 
               <button
                 type="button"
                 className="btn btn-ghost btn-icon"
-                style={{ minWidth: '30px', minHeight: '30px', padding: '4px' }}
+                style={{ minWidth: '28px', minHeight: '28px', padding: '4px' }}
                 onClick={playNextVideo}
                 disabled={!isReady || videos.length <= 1}
                 aria-label="次の曲へスキップ"
                 title="次の曲へ"
               >
-                <SkipForward size={16} aria-hidden="true" />
+                <SkipForward size={15} aria-hidden="true" />
               </button>
+
+              <div className="bgm-track-title">
+                {currentVideo ? (isReady ? currentVideo.title : 'Buffering...') : 'Loading...'}
+              </div>
             </div>
 
+            {/* BGM Volume */}
             <div className="bgm-volume-row">
+              <span className="bgm-vol-label">BGM</span>
               {volume === 0 ? (
-                <VolumeX size={15} aria-hidden="true" />
+                <VolumeX size={14} aria-hidden="true" />
               ) : (
-                <Volume2 size={15} aria-hidden="true" />
+                <Volume2 size={14} aria-hidden="true" />
               )}
               <input
                 type="range"
@@ -240,7 +297,35 @@ export const BGMController: React.FC = () => {
               />
             </div>
 
-            <div className="bgm-list-label">プレイリスト ({videos.length}曲)</div>
+            {/* SFX Volume & Mute */}
+            <div className="bgm-volume-row">
+              <span className="bgm-vol-label">SE</span>
+              <button
+                type="button"
+                className="bgm-mute-btn"
+                onClick={handleToggleSfxMute}
+                aria-label={sfxMutedState ? '効果音ミュート解除' : '効果音をミュート'}
+                title={sfxMutedState ? '効果音ミュート解除' : '効果音をミュート'}
+              >
+                {sfxMutedState || sfxVolState === 0 ? (
+                  <BellOff size={14} aria-hidden="true" />
+                ) : (
+                  <Bell size={14} aria-hidden="true" />
+                )}
+              </button>
+              <input
+                type="range"
+                className="bgm-volume-slider"
+                min={0}
+                max={0.8}
+                step={0.04}
+                value={sfxMutedState ? 0 : sfxVolState}
+                onChange={(e) => handleSfxVolumeChange(parseFloat(e.target.value))}
+                aria-label="効果音音量"
+              />
+            </div>
+
+            <div className="bgm-list-label">曲を選択 ({videos.length}曲)</div>
             <div className="bgm-list">
               {videos.map((vid) => {
                 const active = currentVideo?.videoId === vid.videoId;
@@ -268,8 +353,8 @@ export const BGMController: React.FC = () => {
             type="button"
             className={`bgm-fab ${isPlaying ? 'is-playing' : ''}`}
             onClick={() => setIsExpanded(true)}
-            aria-label="BGMプレイヤーを開く"
-            title="BGMプレイヤー"
+            aria-label="BGM・効果音設定を開く"
+            title="BGM・効果音設定"
           >
             <Music size={18} aria-hidden="true" />
           </button>

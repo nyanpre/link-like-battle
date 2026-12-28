@@ -39,6 +39,13 @@ export function getCardBackground(singing: string | undefined): string {
   }
 }
 
+export function formatSingingLabel(singing: string | undefined): string {
+  if (!singing) return '';
+  if (singing === '蓮ノ空女学院スクールアイドルクラブ') return '蓮ノ空';
+  if (singing === 'スリーズブーケ＆DOLLCHESTRA＆みらくらぱーく！') return '全員曲';
+  return singing;
+}
+
 export const StandardCard: React.FC<{ card: CardData; className?: string }> = ({
   card,
   className = '',
@@ -53,7 +60,7 @@ export const StandardCard: React.FC<{ card: CardData; className?: string }> = ({
       </div>
       <div className="card-title">{card.曲名}</div>
       <div className="card-tags">
-        <span>{card.歌唱}</span>
+        <span>{formatSingingLabel(card.歌唱)}</span>
         <span>{card.センター}</span>
       </div>
       <div className="card-stats">
