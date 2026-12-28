@@ -1,7 +1,7 @@
 // src/components/ui/CardPreviewModal.tsx
 import React, { useEffect } from 'react';
 import { Shield, Zap, HeartPulse, Swords, Play, X } from 'lucide-react';
-import { getCalculatedCost } from '../../utils/battleEngine';
+import { canPlayCard, getCalculatedCost } from '../../utils/battleEngine';
 import { getUnitThemeClass } from './Card';
 import { GameState, CardData } from '../../types';
 
@@ -30,13 +30,14 @@ export const CardPreviewModal: React.FC<CardPreviewModalProps> = ({
   if (!selectedCard) return null;
 
   const calcCost = getCalculatedCost(selectedCard, gameState.player);
-  const canPlay =
+  const playCheck = canPlayCard(selectedCard, gameState.player);
+  const isTurnReady =
     !selectedCard._isPreviewOnly &&
     gameState.isPlayerTurn &&
-    gameState.player.currentVoltage >= (calcCost as number) &&
     !gameState.turnBanner &&
     !gameState.isCoinFlipPhase &&
     !gameState.isAnimating;
+  const canPlay = isTurnReady && playCheck.playable;
 
   return (
     <div
@@ -89,6 +90,11 @@ export const CardPreviewModal: React.FC<CardPreviewModalProps> = ({
             <div className="card-effect-line">特殊効果なし</div>
           )}
         </div>
+        {isTurnReady && !playCheck.playable && playCheck.reason && (
+          <div className="form-error" role="status">
+            <span>{playCheck.reason}</span>
+          </div>
+        )}
         <div className="card-preview-actions">
           {canPlay && (
             <button

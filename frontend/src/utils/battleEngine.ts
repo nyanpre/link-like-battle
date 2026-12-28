@@ -75,6 +75,74 @@ export function getCalculatedCost(card: ActiveCardData, userState: PlayerState):
   return Math.max(0, cost);
 }
 
+/**
+ * Checks whether a card can currently be played:
+ * 1) Enough currentVoltage for its calculated cost.
+ * 2) If the card has an unconditional specific-card draw effect (by song name,
+ *    unit, or center), at least one matching target card must exist in `deck`.
+ */
+export function canPlayCard(
+  card: ActiveCardData,
+  userState: PlayerState
+): { playable: boolean; reason?: string } {
+  const cost = getCalculatedCost(card, userState);
+  if (userState.currentVoltage < cost) {
+    return { playable: false, reason: 'ボルテージが不足しています' };
+  }
+
+  const deck = userState.deck || [];
+  const effects = [card.効果1 || '', card.効果2 || ''];
+
+  for (const text of effects) {
+    if (!text) continue;
+    // Skip conditional clauses whose trigger may not be active (e.g., HP <= 10)
+    const isConditional =
+      /体力が\d+以下の時|ボルテージが\d+(?:以上|以下)の時|手札が\d+(?:以上|以下)の時|既にダメージを|使用している場合/.test(
+        text
+      );
+    if (isConditional) continue;
+
+    // 1. Specific song name draw: e.g., 「Dream Believers」をドローする / 同名カードをドローする
+    const namedDrawMatch = text.match(/「(.+?)」を(?:ドローする|引く)/);
+    if (namedDrawMatch) {
+      const targetName = namedDrawMatch[1];
+      const hasTarget = deck.some(
+        (c) => c.曲名 === targetName || (c.曲名 && c.曲名.includes(targetName))
+      );
+      if (!hasTarget) {
+        return { playable: false, reason: `山札に「${targetName}」がありません` };
+      }
+    } else if (text.includes('同名カードを') || text.includes('同名のカードを')) {
+      const hasTarget = deck.some((c) => c.曲名 === card.曲名);
+      if (!hasTarget) {
+        return { playable: false, reason: `山札に「${card.曲名}」がありません` };
+      }
+    }
+
+    // 2. Unit-specific draw: e.g., ユニットが「DOLLCHESTRA」のカードを2枚引く
+    const unitDrawMatch = text.match(/ユニットが「(.+?)」のカードを\d+枚引く/);
+    if (unitDrawMatch) {
+      const unitName = unitDrawMatch[1];
+      const hasTarget = deck.some((c) => c.歌唱 && c.歌唱.includes(unitName));
+      if (!hasTarget) {
+        return { playable: false, reason: `山札に「${unitName}」のカードがありません` };
+      }
+    }
+
+    // 3. Center-specific draw: e.g., センターが「藤島 慈」のカードを1枚引く
+    const centerDrawMatch = text.match(/センターが「(.+?)」のカードを\d+枚引く/);
+    if (centerDrawMatch) {
+      const centerName = centerDrawMatch[1];
+      const hasTarget = deck.some((c) => c.センター && c.センター.includes(centerName));
+      if (!hasTarget) {
+        return { playable: false, reason: `山札にセンター「${centerName}」のカードがありません` };
+      }
+    }
+  }
+
+  return { playable: true };
+}
+
 export function drawCard(userState: PlayerState): { success: boolean, deckOut?: boolean, card?: CardData, overdrawn?: boolean } {
   if (userState.deck.length === 0) {
     userState.hp = 0; 
@@ -260,12 +328,23 @@ export function applyCardEffects(state: GameState, card: ActiveCardData, isPlaye
         user.hp = Math.min(user.maxHp, user.hp + times);
         addEvent('heal', { value: times });
       }
-    } else if (effectText.includes("3ヒールする") && !effectText.includes("最後に使用")) {
+    } else if (
+      effectText.includes("3ヒールする") &&
+      !effectText.includes("最後に使用") &&
+      !effectText.includes("最初に使用")
+    ) {
       user.hp = Math.min(user.maxHp, user.hp + 3);
       addEvent('heal', { value: 3 });
-    } else if (effectText.includes("2ヒールする") && !effectText.includes("最初に使用")) {
-      user.hp = Math.min(user.maxHp, user.hp + 2);
-      addEvent('heal', { value: 2 });
+    } else if (
+      effectText.includes("2ヒールする") &&
+      !effectText.includes("最初に使用") &&
+      !effectText.includes("最後に使用")
+    ) {
+      const dmgReqMatch = effectText.match(/既にダメージを(\d+)以上受けている場合/);
+      if (!dmgReqMatch || (user.buffs.tookDamageAmount || 0) >= parseInt(dmgReqMatch[1], 10)) {
+        user.hp = Math.min(user.maxHp, user.hp + 2);
+        addEvent('heal', { value: 2 });
+      }
     }
 
     if (effectText.includes("捨札からコスト4以下のカードを使用する") || effectText.includes("捨札からコスト4以下のカードを")) {
@@ -358,13 +437,32 @@ export function applyCardEffects(state: GameState, card: ActiveCardData, isPlaye
       user.buffs.doubleNextEffect = true;
     }
 
-    if (effectText.includes("カードを2枚引く") && !effectText.includes("ユニットが")) {
+    const centerDrawMatch = effectText.match(/センターが「(.+?)」のカードを(\d+)枚引く/);
+    if (centerDrawMatch) {
+      const centerName = centerDrawMatch[1];
+      const drawNum = parseInt(centerDrawMatch[2], 10) || 1;
+      for (let i = 0; i < drawNum; i++) {
+        const idx = user.deck.findIndex((c) => c.センター && c.センター.includes(centerName));
+        if (idx !== -1) {
+          const [c] = user.deck.splice(idx, 1);
+          if (user.hand.length >= 8) {
+            user.discard.push(c);
+            addEvent('overdraw', { card: c });
+          } else {
+            user.hand.push(c);
+            addEvent('draw', { count: 1 });
+          }
+        }
+      }
+    }
+
+    if (effectText.includes("カードを2枚引く") && !effectText.includes("ユニットが") && !effectText.includes("センターが")) {
       handleDraw(2);
-    } else if (effectText.includes("カードを1枚引く") && !effectText.includes("ユニットが") && !effectText.includes("Junction") && !effectText.includes("使用する度に")) {
+    } else if (effectText.includes("カードを1枚引く") && !effectText.includes("ユニットが") && !effectText.includes("センターが") && !effectText.includes("Junction") && !effectText.includes("使用する度に")) {
       handleDraw(1);
     }
 
-const drawTargetMatch = effectText.match(/「(.+?)」をドローする/);
+    const drawTargetMatch = effectText.match(/「(.+?)」を(?:ドローする|引く)/);
     let drawTargetName = drawTargetMatch ? drawTargetMatch[1] : null;
 
     // 「同名カードをドローする」などの効果テキストへの対応
@@ -446,13 +544,11 @@ const drawTargetMatch = effectText.match(/「(.+?)」をドローする/);
 
   const selfDmg = Number(card.ダメージ) || 0;
   if (selfDmg > 0 && !user.buffs.damageImmune) {
-    const actualSelfDmg = useDouble ? selfDmg * 2 : selfDmg;
-    if (useDouble) consumedDouble = true;
-    user.hp -= actualSelfDmg;
+    user.hp -= selfDmg;
     user.buffs.tookDamageThisTurn = true;
-    user.buffs.tookDamageAmount = (user.buffs.tookDamageAmount || 0) + actualSelfDmg;
+    user.buffs.tookDamageAmount = (user.buffs.tookDamageAmount || 0) + selfDmg;
     user.buffs.tookDamageCount = (user.buffs.tookDamageCount || 0) + 1;
-    addEvent('damage_self', { value: actualSelfDmg });
+    addEvent('damage_self', { value: selfDmg });
 
     if (user.buffs.damageReflectionActive) {
       applyDamage(target, 1, addEvent, 'reflection', isPlayer);
@@ -462,6 +558,10 @@ const drawTargetMatch = effectText.match(/「(.+?)」をドローする/);
   let heal = Number(card.ヒール) || 0;
   if (user.buffs.doubleThisCard) heal *= 2;
   if (heal > 0) {
+    if (useDouble && !consumedDouble) {
+      heal *= 2;
+      consumedDouble = true;
+    }
     user.hp = Math.min(user.maxHp, user.hp + heal);
     addEvent('heal', { value: heal });
   }

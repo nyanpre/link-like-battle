@@ -1,7 +1,7 @@
 // src/components/ui/PlayerHand.tsx
 import React from 'react';
 import { Shield, Zap, HeartPulse, Swords } from 'lucide-react';
-import { getCalculatedCost } from '../../utils/battleEngine';
+import { canPlayCard, getCalculatedCost } from '../../utils/battleEngine';
 import { formatSingingLabel, getUnitThemeClass } from './Card';
 import { GameState, CardData } from '../../types';
 
@@ -23,9 +23,10 @@ export const PlayerHand: React.FC<PlayerHandProps> = ({ gameState, setSelectedCa
     >
       {player.hand.map((card: CardData, idx: number) => {
         const calcCost = getCalculatedCost(card, player);
+        const playCheck = canPlayCard(card, player);
         const canPlay =
           isPlayerTurn &&
-          player.currentVoltage >= (calcCost as number) &&
+          playCheck.playable &&
           !turnBanner &&
           !isCoinFlipPhase &&
           !isAnimating;
