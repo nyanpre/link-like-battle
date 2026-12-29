@@ -32,18 +32,21 @@ export const PlayerHand: React.FC<PlayerHandProps> = ({ gameState, setSelectedCa
           !isAnimating;
 
         const relativePos = idx - centerIdx;
-        const rotation = relativePos * 2.0;
-        const translateY = Math.pow(relativePos, 2) * 0.9;
+        const rotation = relativePos * 1.6;
+        const translateY = Math.pow(relativePos, 2) * 0.7;
         const unitClass = getUnitThemeClass(card.歌唱);
 
         return (
           <div
             key={card.id || `${card.曲名}-${idx}`}
             className={`card ${unitClass} ${canPlay ? 'is-playable' : 'is-unplayable'}`}
-            style={{
-              transform: `translateY(${translateY}px) rotate(${rotation}deg)`,
-              zIndex: idx + 1,
-            }}
+            style={
+              {
+                '--card-ty': `${translateY}px`,
+                '--card-rot': `${rotation}deg`,
+                zIndex: idx + 1,
+              } as React.CSSProperties
+            }
             onClick={() => setSelectedCard(card)}
             role="button"
             tabIndex={0}
